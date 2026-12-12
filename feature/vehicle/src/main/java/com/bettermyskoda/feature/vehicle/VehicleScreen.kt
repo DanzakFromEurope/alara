@@ -22,10 +22,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EvStation
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocationOn
@@ -45,7 +48,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,13 +81,16 @@ import com.bettermyskoda.core.model.dailyDistances
 import com.bettermyskoda.core.model.estimatedConsumptionPer100Km
 import com.bettermyskoda.core.model.distanceSince
 import com.bettermyskoda.core.ui.components.CardNote
+import com.bettermyskoda.core.ui.components.ChargingProgressGauge
 import com.bettermyskoda.core.ui.components.DrivingCarStage
+import com.bettermyskoda.core.ui.components.EnergyLevelBar
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.HeroPanel
 import com.bettermyskoda.core.ui.components.MicroLabel
 import com.bettermyskoda.core.ui.components.Stat
 import com.bettermyskoda.core.ui.components.StatStrip
 import com.bettermyskoda.core.ui.components.StatusTone
+import com.bettermyskoda.core.ui.components.VehicleStatusDiagram
 import java.time.Instant
 import kotlin.math.roundToInt
 import java.time.ZoneId
@@ -174,6 +182,20 @@ fun VehicleScreen(
                 if (heroStats.isNotEmpty()) {
                     item {
                         StatStrip(heroStats, Modifier.padding(horizontal = 16.dp))
+                    }
+                }
+                vehicle?.let { v ->
+                    val quickActions = buildQuickActions(v)
+                    if (quickActions.isNotEmpty()) {
+                        item {
+                            QuickActionsBar(
+                                actions = quickActions,
+                                pendingCommand = state.pendingCommand,
+                                onCommand = viewModel::sendCommand,
+                                onRequestDialog = { activeDialog = it },
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
                     }
                 }
                 item {
@@ -426,16 +448,36 @@ private fun KVEnum(label: String, value: String?) = KV(label, value?.let { prett
 
 @Composable
 private fun StatusSection(s: com.bettermyskoda.core.model.StatusSection) {
-    SectionCard("Vehicle status", Icons.Default.DirectionsCar, s.capturedAtEpochMs) {
-        KVEnum("Doors locked", s.overall["doorsLocked"])
-        KVEnum("Locked", s.overall["locked"])
-        KVEnum("Lock status", s.overall["reliableLockStatus"])
-        KVEnum("Doors", s.overall["doors"])
-        KVEnum("Windows", s.overall["windows"])
-        KVEnum("Lights", s.overall["lights"])
-        KVEnum("Sunroof", s.detail["sunroof"])
-        KVEnum("Trunk", s.detail["trunk"])
-        KVEnum("Bonnet", s.detail["bonnet"])
+    var expanded by remember { mutableStateOf(false) }
+    SectionCard(
+        title = "Vehicle status",
+        icon = Icons.Default.DirectionsCar,
+        capturedAtEpochMs = s.capturedAtEpochMs,
+        action = {
+            IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Hide details" else "Show details",
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        },
+    ) {
+        VehicleStatusDiagram(status = s)
+        if (expanded) {
+            Spacer(Modifier.height(12.dp))
+            Hairline()
+            Spacer(Modifier.height(8.dp))
+            KVEnum("Doors locked", s.overall["doorsLocked"])
+            KVEnum("Locked", s.overall["locked"])
+            KVEnum("Lock status", s.overall["reliableLockStatus"])
+            KVEnum("Doors", s.overall["doors"])
+            KVEnum("Windows", s.overall["windows"])
+            KVEnum("Lights", s.overall["lights"])
+            KVEnum("Sunroof", s.detail["sunroof"])
+            KVEnum("Trunk", s.detail["trunk"])
+            KVEnum("Bonnet", s.detail["bonnet"])
+        }
     }
 }
 
@@ -448,30 +490,31 @@ private fun OdometerSection(o: com.bettermyskoda.core.model.OdometerSection) {
 
 @Composable
 private fun FuelSection(f: com.bettermyskoda.core.model.FuelSection) {
-    SectionCard("Range", Icons.Default.LocalGasStation, f.capturedAtEpochMs) {
-        KV("Car type", f.carType)
-        KV("Total range", f.totalRangeInKm?.let { "${it.toInt()} km" })
+    SectionCard("Range & energy", Icons.Default.LocalGasStation, f.capturedAtEpochMs) {
         val primary = f.primaryEngine
         val secondary = f.secondaryEngine
-        when {
-            // hybrid: both engines present — split with per-engine range
-            primary != null && secondary != null -> {
-                KV("Primary (${pretty(primary.engineType ?: "?")})", engineSummary(primary, includeRange = true))
-                KV("Secondary (${pretty(secondary.engineType ?: "?")})", engineSummary(secondary, includeRange = true))
+        val engines = listOfNotNull(primary, secondary)
+        var renderedBar = false
+        engines.forEachIndexed { idx, e ->
+            val isElectric = e.engineType == "ELECTRIC"
+            val pct = (if (isElectric) e.stateOfChargeInPercent else e.fuelLevelInPercent)
+                ?: (if (isElectric) e.fuelLevelInPercent else e.stateOfChargeInPercent)
+            if (pct != null) {
+                if (renderedBar) Spacer(Modifier.height(12.dp))
+                renderedBar = true
+                EnergyLevelBar(
+                    label = pretty(e.engineType ?: if (isElectric) "Battery" else "Fuel"),
+                    percent = pct,
+                    rangeKm = e.remainingRangeInKm ?: if (engines.size == 1) f.totalRangeInKm else null,
+                )
             }
-            // single engine: just fuel type + percentage, range is "Total range" above
-            else -> {
-                val e = primary ?: secondary
-                if (e != null) {
-                    val isElectric = e.engineType == "ELECTRIC"
-                    KV(
-                        pretty(e.engineType ?: "Fuel"),
-                        engineSummary(e, includeRange = false)?.let { s ->
-                            if (isElectric) s else s.removeSuffix(" fuel")
-                        },
-                    )
-                }
-            }
+        }
+        if (renderedBar) {
+            Spacer(Modifier.height(10.dp))
+        }
+        KV("Car type", f.carType)
+        if (!renderedBar || engines.size > 1) {
+            KV("Total range", f.totalRangeInKm?.let { "${it.toInt()} km" })
         }
         KV("AdBlue range", f.adBlueRangeInKm?.let { "${it.toInt()} km" })
     }
@@ -480,9 +523,10 @@ private fun FuelSection(f: com.bettermyskoda.core.model.FuelSection) {
 @Composable
 private fun ChargingSection(c: com.bettermyskoda.core.model.ChargingSection) {
     SectionCard("Charging", Icons.Default.EvStation, c.capturedAtEpochMs) {
-        KVEnum("State", c.state)
-        KV("Battery", c.batterySocInPercent?.let { "$it%" } ?: c.batteryRangeInMeters?.let { "${it / 1000} km" })
-        KV("Power", c.chargePowerInKw?.let { "$it kW" })
+        ChargingProgressGauge(charging = c)
+        Spacer(Modifier.height(10.dp))
+        Hairline()
+        Spacer(Modifier.height(8.dp))
         KV("Rate", c.chargingRateInKmPerHour?.let { "${it.toInt()} km/h" })
         KV("Full in", c.remainingTimeToFullInMinutes?.let { "${it / 60}h ${it % 60}m" })
         KV("Fully charged at", c.fullyChargedAtEpochMs?.let { formatDateTime(it) })
@@ -748,6 +792,112 @@ private fun ApiErrorsSection(errors: List<VehicleError>) {
 private fun prettyApiError(raw: String): String = when {
     raw.endsWith("_DISABLED") -> pretty(raw.removeSuffix("_DISABLED")) + " — unavailable"
     else -> pretty(raw)
+}
+
+private data class QuickActionItem(
+    val opName: String,
+    val label: String,
+    val icon: ImageVector,
+    val active: Boolean,
+    val directCommand: VehicleCommand? = null,
+    val dialog: CommandDialog? = null,
+)
+
+private fun buildQuickActions(v: VehicleState): List<QuickActionItem> {
+    val opNames = v.operations.map { it.name }.toSet()
+    val out = mutableListOf<QuickActionItem>()
+
+    val acRunning = v.airConditioning?.state?.equals("ON", ignoreCase = true) == true
+    if (acRunning && "stopAirConditioning" in opNames) {
+        out += QuickActionItem("stopAirConditioning", "Stop A/C", Icons.Default.Thermostat, true, directCommand = VehicleCommand.StopAirConditioning)
+    } else if ("startAirConditioning" in opNames) {
+        out += QuickActionItem("startAirConditioning", "Climate", Icons.Default.Thermostat, false, dialog = CommandDialog.StartAirConditioning)
+    }
+
+    val auxRunning = v.auxiliaryHeating?.state?.equals("ON", ignoreCase = true) == true
+    if (auxRunning && "stopAuxiliaryHeating" in opNames) {
+        out += QuickActionItem("stopAuxiliaryHeating", "Stop heat", Icons.Default.Thermostat, true, directCommand = VehicleCommand.StopAuxiliaryHeating)
+    } else if ("startAuxiliaryHeating" in opNames) {
+        out += QuickActionItem("startAuxiliaryHeating", "Aux heat", Icons.Default.Thermostat, false, dialog = CommandDialog.StartAuxiliaryHeating)
+    }
+
+    val ventRunning = v.activeVentilation?.state?.equals("ON", ignoreCase = true) == true
+    if (ventRunning && "stopActiveVentilation" in opNames) {
+        out += QuickActionItem("stopActiveVentilation", "Stop vent", Icons.Default.Air, true, directCommand = VehicleCommand.StopActiveVentilation)
+    } else if ("startActiveVentilation" in opNames) {
+        out += QuickActionItem("startActiveVentilation", "Ventilate", Icons.Default.Air, false, directCommand = VehicleCommand.StartActiveVentilation)
+    }
+
+    val charging = v.charging?.state?.equals("CHARGING", ignoreCase = true) == true
+    if (charging && "stopCharging" in opNames) {
+        out += QuickActionItem("stopCharging", "Stop charge", Icons.Default.EvStation, true, directCommand = VehicleCommand.StopCharging)
+    } else if ("startCharging" in opNames) {
+        out += QuickActionItem("startCharging", "Charge", Icons.Default.EvStation, false, directCommand = VehicleCommand.StartCharging)
+    }
+
+    if (out.size < 4 && "setChargingLimit" in opNames) {
+        out += QuickActionItem("setChargingLimit", "Limit", Icons.Default.BatteryChargingFull, false, dialog = CommandDialog.SetChargingLimit)
+    }
+
+    return out.take(4)
+}
+
+@Composable
+private fun QuickActionsBar(
+    actions: List<QuickActionItem>,
+    pendingCommand: VehicleCommand?,
+    onCommand: (VehicleCommand) -> Unit,
+    onRequestDialog: (CommandDialog) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        actions.forEach { action ->
+            val isPending = pendingCommand?.operationName() == action.opName
+            Surface(
+                onClick = {
+                    if (pendingCommand != null) return@Surface
+                    action.directCommand?.let(onCommand)
+                    action.dialog?.let(onRequestDialog)
+                },
+                enabled = pendingCommand == null,
+                shape = MaterialTheme.shapes.large,
+                color = if (action.active) scheme.primaryContainer else scheme.surfaceContainerLow,
+                border = BorderStroke(
+                    1.dp,
+                    if (action.active) scheme.primary.copy(alpha = 0.5f) else scheme.outlineVariant.copy(alpha = 0.7f),
+                ),
+                modifier = Modifier.weight(1f),
+            ) {
+                Column(
+                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isPending) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            imageVector = action.icon,
+                            contentDescription = action.label,
+                            tint = if (action.active) scheme.onPrimaryContainer else scheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Text(
+                        text = action.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (action.active) scheme.onPrimaryContainer else scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
 }
 
 private fun formatDateTime(epochMs: Long): String =

@@ -64,6 +64,7 @@ class VehicleRepository(
     private val specStore: VehicleSpecStore,
     private val weatherClient: WeatherClient,
     private val dispatchers: AppDispatchers,
+    private val rangeIsochroneClient: RangeIsochroneClient = RangeIsochroneClient(),
 ) {
 
     val accounts: Flow<List<Account>> = accountStore.accounts
@@ -78,6 +79,10 @@ class VehicleRepository(
     /** Outside temperature at the given coordinates (Open-Meteo, no API key). */
     suspend fun outsideTemperatureCelsius(latitude: Double, longitude: Double): Double? =
         weatherClient.currentTemperatureCelsius(latitude, longitude)
+
+    /** Road-network reachability polygons for the vehicle's current range (OSM Valhalla). */
+    suspend fun rangePolygons(latitude: Double, longitude: Double, totalRangeKm: Double): RangePolygons? =
+        rangeIsochroneClient.fetchRangePolygons(latitude, longitude, totalRangeKm)
 
     /** Owner-entered details the API does not provide (trim, engine, tank size, …). */
     fun specFor(vin: String): Flow<VehicleSpec> = specStore.forVin(vin)

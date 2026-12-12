@@ -26,12 +26,14 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
@@ -60,15 +62,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.bettermyskoda.app.R
 import com.bettermyskoda.core.common.formatEpochMs
+import com.bettermyskoda.core.data.RangePolygons
 import com.bettermyskoda.core.data.VehicleRepository
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.MicroLabel
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
 
 /**
  * Parking position of the selected car on an OpenStreetMap map (osmdroid — no API key,
@@ -83,6 +89,9 @@ fun MapScreen(
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     var recenterKey by remember { mutableStateOf(0) }
+    var showRange by remember { mutableStateOf(false) }
+    var loadingRange by remember { mutableStateOf(false) }
+    var rangePolygons by remember { mutableStateOf<RangePolygons?>(null) }
     val context = LocalContext.current
 
     val vin = selectedVin
@@ -94,8 +103,24 @@ fun MapScreen(
     val parking = vehicle?.parkingPosition
     val latitude = parking?.latitude
     val longitude = parking?.longitude
+    val totalRangeKm = vehicle?.fuelStatus?.totalRangeInKm
+        ?: vehicle?.charging?.batteryRangeInMeters?.let { it / 1000.0 }
     val inMotion = parking?.state == "IN_MOTION"
     val label = account?.label?.takeIf { it.isNotBlank() } ?: vehicle?.name ?: "Your car"
+
+    androidx.compose.runtime.LaunchedEffect(showRange, latitude, longitude, totalRangeKm) {
+        if (!showRange || latitude == null || longitude == null || totalRangeKm == null || totalRangeKm < 2.0) {
+            rangePolygons = null
+            loadingRange = false
+            return@LaunchedEffect
+        }
+        loadingRange = true
+        try {
+            rangePolygons = repository.rangePolygons(latitude, longitude, totalRangeKm)
+        } finally {
+            loadingRange = false
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         if (latitude != null && longitude != null) {
@@ -105,6 +130,8 @@ fun MapScreen(
                 label = label,
                 markerVisible = !inMotion,
                 recenterKey = recenterKey,
+                rangePolygons = if (showRange) rangePolygons else null,
+                fallbackRangeKm = if (showRange && !loadingRange && rangePolygons == null) totalRangeKm else null,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -163,7 +190,36 @@ fun MapScreen(
                 Column(Modifier.weight(1f)) {
                     Text(label, style = MaterialTheme.typography.titleLarge, maxLines = 1)
                     Spacer(Modifier.height(2.dp))
-                    MicroLabel(if (inMotion) "In motion — location hidden" else "Parking position")
+                    val subtitleText = when {
+                        showRange && loadingRange -> "Computing road range…"
+                        showRange && rangePolygons != null -> {
+                            val rp = rangePolygons!!
+                            if (rp.roundTrip.isNotEmpty()) {
+                                "Road range · ${rp.oneWayKm.roundToInt()} km (round-trip ${rp.roundTripKm.roundToInt()} km)"
+                            } else {
+                                "Road range · ${rp.oneWayKm.roundToInt()} km"
+                            }
+                        }
+                        showRange && totalRangeKm != null -> "Estimated radius · ${totalRangeKm.roundToInt()} km"
+                        inMotion -> "In motion — location hidden"
+                        else -> "Parking position"
+                    }
+                    MicroLabel(subtitleText)
+                }
+                if (latitude != null && longitude != null && totalRangeKm != null && totalRangeKm >= 2.0) {
+                    FilterChip(
+                        selected = showRange,
+                        onClick = { showRange = !showRange },
+                        label = { Text("Range") },
+                        leadingIcon = {
+                            if (loadingRange) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Radar, contentDescription = null, Modifier.size(16.dp))
+                            }
+                        },
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
                 }
                 FilledTonalIconButton(
                     onClick = {
@@ -297,6 +353,8 @@ private fun OsmMap(
     label: String,
     markerVisible: Boolean,
     recenterKey: Int,
+    rangePolygons: RangePolygons?,
+    fallbackRangeKm: Double?,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -313,6 +371,8 @@ private fun OsmMap(
     val point = remember(latitude, longitude) { GeoPoint(latitude, longitude) }
     // Created once, then repositioned.
     val markers = remember { arrayOfNulls<Marker>(1) }
+    val rangeOverlays = remember { mutableListOf<Polygon>() }
+    var lastRangeSignature by remember { mutableStateOf<String?>(null) }
     var centredKey by remember { mutableStateOf(-1) }
     var initialised by remember { mutableStateOf(false) }
     var lastPoint by remember { mutableStateOf<GeoPoint?>(null) }
@@ -352,6 +412,66 @@ private fun OsmMap(
             map.overlayManager.tilesOverlay.setColorFilter(
                 if (darkTheme) darkTileFilter else null,
             )
+
+            // Update road-aware range polygons (or fallback circle) when toggled/loaded.
+            val rangeSig = when {
+                rangePolygons != null -> "road:${rangePolygons.oneWayKm}:${rangePolygons.oneWay.size}:${darkTheme}"
+                fallbackRangeKm != null -> "circle:${fallbackRangeKm.roundToInt()}:${darkTheme}"
+                else -> null
+            }
+            if (rangeSig != lastRangeSignature) {
+                lastRangeSignature = rangeSig
+                rangeOverlays.forEach { map.overlays.remove(it) }
+                rangeOverlays.clear()
+
+                val outerStroke = if (darkTheme) android.graphics.Color.argb(220, 120, 250, 174) else android.graphics.Color.argb(220, 14, 58, 47)
+                val outerFill = if (darkTheme) android.graphics.Color.argb(36, 120, 250, 174) else android.graphics.Color.argb(38, 120, 250, 174)
+                val innerStroke = if (darkTheme) android.graphics.Color.argb(200, 120, 250, 174) else android.graphics.Color.argb(190, 14, 58, 47)
+                val innerFill = if (darkTheme) android.graphics.Color.argb(58, 120, 250, 174) else android.graphics.Color.argb(64, 120, 250, 174)
+
+                var fitPoints: List<GeoPoint>? = null
+                if (rangePolygons != null && rangePolygons.oneWay.size >= 3) {
+                    val outerPts = rangePolygons.oneWay.map { GeoPoint(it.latitude, it.longitude) }
+                    val outerPoly = Polygon(map).apply {
+                        points = outerPts
+                        fillPaint.color = outerFill
+                        outlinePaint.color = outerStroke
+                        outlinePaint.strokeWidth = 3.5f
+                    }
+                    rangeOverlays += outerPoly
+                    map.overlays.add(0, outerPoly)
+                    fitPoints = outerPts
+
+                    if (rangePolygons.roundTrip.size >= 3) {
+                        val innerPts = rangePolygons.roundTrip.map { GeoPoint(it.latitude, it.longitude) }
+                        val innerPoly = Polygon(map).apply {
+                            points = innerPts
+                            fillPaint.color = innerFill
+                            outlinePaint.color = innerStroke
+                            outlinePaint.strokeWidth = 2.5f
+                        }
+                        rangeOverlays += innerPoly
+                        map.overlays.add(1, innerPoly)
+                    }
+                } else if (fallbackRangeKm != null && fallbackRangeKm >= 2.0) {
+                    val circlePts = Polygon.pointsAsCircle(point, fallbackRangeKm * 1000.0)
+                    val circlePoly = Polygon(map).apply {
+                        points = circlePts
+                        fillPaint.color = outerFill
+                        outlinePaint.color = outerStroke
+                        outlinePaint.strokeWidth = 3.5f
+                    }
+                    rangeOverlays += circlePoly
+                    map.overlays.add(0, circlePoly)
+                    fitPoints = circlePts
+                }
+
+                if (fitPoints != null && fitPoints.size >= 3) {
+                    val box = BoundingBox.fromGeoPoints(fitPoints)
+                    map.post { map.zoomToBoundingBox(box, true, 120) }
+                }
+            }
+
             if (!initialised) {
                 initialised = true
                 lastPoint = point
@@ -360,6 +480,7 @@ private fun OsmMap(
             } else if (centredKey != recenterKey || lastPoint != point) {
                 centredKey = recenterKey
                 lastPoint = point
+                map.controller.setZoom(16.5)
                 map.controller.animateTo(point)
             }
             map.invalidate()
