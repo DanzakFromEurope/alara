@@ -82,6 +82,7 @@ import com.bettermyskoda.core.model.estimatedConsumptionPer100Km
 import com.bettermyskoda.core.model.distanceSince
 import com.bettermyskoda.core.ui.components.CardNote
 import com.bettermyskoda.core.ui.components.ChargingProgressGauge
+import com.bettermyskoda.core.ui.components.ClimateThermalVisual
 import com.bettermyskoda.core.ui.components.DrivingCarStage
 import com.bettermyskoda.core.ui.components.EnergyLevelBar
 import com.bettermyskoda.core.ui.components.Hairline
@@ -612,10 +613,17 @@ private fun CarDetailsSection(
 @Composable
 private fun AcSection(a: com.bettermyskoda.core.model.AcSection, outsideTemp: Double?) {
     SectionCard("Air conditioning", Icons.Default.Thermostat, a.capturedAtEpochMs) {
-        KVEnum("State", a.state)
-        KV("Exterior temperature", outsideTemp?.let { "${it.roundToInt()} °C" })
-        KV("Target temperature", a.targetTemperatureCelsius?.let { "$it °C" })
-        KV("Reach estimate", a.reachEstimateEpochMs?.let { formatDateTime(it) })
+        ClimateThermalVisual(
+            state = a.state,
+            outsideCelsius = outsideTemp,
+            targetCelsius = a.targetTemperatureCelsius,
+            reachEstimateEpochMs = a.reachEstimateEpochMs,
+            windowHeatingFront = a.windowHeatingFront,
+            windowHeatingRear = a.windowHeatingRear,
+        )
+        Spacer(Modifier.height(10.dp))
+        Hairline()
+        Spacer(Modifier.height(6.dp))
         KV("Without external power", a.withoutExternalPower?.let { if (it) "on" else "off" })
         KV("At unlock", a.atUnlock?.let { if (it) "on" else "off" })
         KV("Window heating", a.windowHeatingEnabled?.let { if (it) "on" else "off" })
@@ -627,12 +635,17 @@ private fun AcSection(a: com.bettermyskoda.core.model.AcSection, outsideTemp: Do
 @Composable
 private fun AuxHeatingSection(h: com.bettermyskoda.core.model.AuxHeatingSection, outsideTemp: Double?) {
     SectionCard("Auxiliary heating", Icons.Default.WbCloudy, h.capturedAtEpochMs) {
-        KVEnum("State", h.state)
-        KV("Exterior temperature", outsideTemp?.let { "${it.roundToInt()} °C" })
+        ClimateThermalVisual(
+            state = h.state,
+            outsideCelsius = outsideTemp,
+            targetCelsius = h.targetTemperatureCelsius,
+            reachEstimateEpochMs = h.reachEstimateEpochMs,
+        )
+        Spacer(Modifier.height(10.dp))
+        Hairline()
+        Spacer(Modifier.height(6.dp))
         KVEnum("Start mode", h.startMode)
         KV("Duration", h.durationInSeconds?.let { "${it / 60} min" })
-        KV("Target temperature", h.targetTemperatureCelsius?.let { "$it °C" })
-        KV("Ready at", h.reachEstimateEpochMs?.let { formatDateTime(it) })
     }
 }
 

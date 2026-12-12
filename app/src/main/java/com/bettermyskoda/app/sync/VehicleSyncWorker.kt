@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.bettermyskoda.app.BetterMyskodaApplication
+import com.bettermyskoda.app.widget.VehicleWidgetProvider
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -20,6 +21,7 @@ class VehicleSyncWorker(
         val repository = (applicationContext as BetterMyskodaApplication).container.vehicleRepository
         return try {
             repository.refreshAll()
+            VehicleWidgetProvider.requestUpdate(applicationContext)
             Result.success()
         } catch (e: CancellationException) {
             throw e
