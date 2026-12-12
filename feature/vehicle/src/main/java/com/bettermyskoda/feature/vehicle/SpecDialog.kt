@@ -36,6 +36,9 @@ fun SpecDialog(
     var tank by remember(spec) {
         mutableStateOf(spec.tankCapacityLitres?.let { formatLitres(it) }.orEmpty())
     }
+    var price by remember(spec) {
+        mutableStateOf(spec.energyPricePerUnit?.let { formatLitres(it) }.orEmpty())
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -84,8 +87,19 @@ fun SpecDialog(
                     onValueChange = { input ->
                         tank = input.filter { it.isDigit() || it == '.' || it == ',' }
                     },
-                    label = { Text("Tank capacity (l)") },
-                    supportingText = { Text("Used for the local l/100 km estimate") },
+                    label = { Text("Tank / battery capacity (l or kWh)") },
+                    supportingText = { Text("Used for local consumption & cost estimates") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = price,
+                    onValueChange = { input ->
+                        price = input.filter { it.isDigit() || it == '.' || it == ',' }
+                    },
+                    label = { Text("Fuel / energy price (optional)") },
+                    supportingText = { Text("Price per litre or kWh for cost / 100 km") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -102,6 +116,7 @@ fun SpecDialog(
                             colour = colour.ifBlank { null },
                             dimensions = dimensions.ifBlank { null },
                             tankCapacityLitres = tank.replace(',', '.').toDoubleOrNull(),
+                            energyPricePerUnit = price.replace(',', '.').toDoubleOrNull(),
                         ),
                     )
                 },

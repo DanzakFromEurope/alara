@@ -12,10 +12,12 @@ data class VehicleSpec(
     val dimensions: String? = null,
     /** Used for the local L/100 km estimate; no API exposes the tank size. */
     val tankCapacityLitres: Double? = null,
+    /** Optional fuel price per litre (or electricity price per kWh) for local cost estimates. */
+    val energyPricePerUnit: Double? = null,
 ) {
     val isEmpty: Boolean
         get() = trim.isNullOrBlank() && engine.isNullOrBlank() && colour.isNullOrBlank() &&
-            dimensions.isNullOrBlank() && tankCapacityLitres == null
+            dimensions.isNullOrBlank() && tankCapacityLitres == null && energyPricePerUnit == null
 
     fun trimmed(): VehicleSpec = VehicleSpec(
         trim = trim?.trim()?.takeIf { it.isNotEmpty() },
@@ -23,5 +25,6 @@ data class VehicleSpec(
         colour = colour?.trim()?.takeIf { it.isNotEmpty() },
         dimensions = dimensions?.trim()?.takeIf { it.isNotEmpty() },
         tankCapacityLitres = tankCapacityLitres?.takeIf { it > 0 },
+        energyPricePerUnit = energyPricePerUnit?.takeIf { it > 0 },
     )
 }

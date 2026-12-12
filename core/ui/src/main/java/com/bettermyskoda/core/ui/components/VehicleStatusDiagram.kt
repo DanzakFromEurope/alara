@@ -1,6 +1,8 @@
 package com.bettermyskoda.core.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -20,18 +22,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.bettermyskoda.core.model.StatusSection
 
 /**
- * Minimalist top-down car diagram visualizing locks, doors, windows, bonnet, trunk,
+ * Sleek top-down car diagram visualizing locks, doors, windows, bonnet, trunk,
  * sunroof, and lights. Closed/safe subsystems stay calm; any open/alert zone highlights
  * in the theme's error colour.
  */
@@ -66,12 +70,14 @@ fun VehicleStatusDiagram(
     val rearLeftOpen = anyDoorOpen || anyWindowOpen || isOpen("doorrearleft", "windowrearleft", "rearleft")
     val rearRightOpen = anyDoorOpen || anyWindowOpen || isOpen("doorrearright", "windowrearright", "rearright")
 
-    val bodyFill = scheme.surfaceContainerHighest.copy(alpha = 0.65f)
-    val bodyStroke = scheme.outline.copy(alpha = 0.7f)
-    val glassFill = scheme.onSurface.copy(alpha = 0.10f)
+    val bodyFill = scheme.surfaceContainerHighest.copy(alpha = 0.72f)
+    val bodyStroke = scheme.outline.copy(alpha = 0.75f)
+    val glassFill = scheme.onSurface.copy(alpha = 0.14f)
+    val detailStroke = scheme.onSurface.copy(alpha = 0.16f)
     val okColor = scheme.primary
     val alertColor = scheme.error
     val headlightColor = Color(0xFFFFC107)
+    val taillightColor = Color(0xFFE53935)
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -79,147 +85,274 @@ fun VehicleStatusDiagram(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Box(
-            modifier = Modifier.size(width = 112.dp, height = 168.dp),
+            modifier = Modifier.size(width = 116.dp, height = 178.dp),
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 val w = size.width
                 val h = size.height
-                val carW = w * 0.62f
-                val carH = h * 0.84f
-                val left = (w - carW) / 2f
+                val cx = w / 2f
+                val carW = w * 0.56f
+                val carH = h * 0.86f
                 val top = (h - carH) / 2f
-                val right = left + carW
                 val bottom = top + carH
+                val halfW = carW / 2f
 
-                // Outer car body silhouette
+                // Tapered automotive body contour (sleek hood, wider fenders, tapered tail)
+                val body = Path().apply {
+                    moveTo(cx - halfW * 0.58f, top + carH * 0.02f)
+                    // Front bumper curve
+                    cubicTo(
+                        cx - halfW * 0.25f, top,
+                        cx + halfW * 0.25f, top,
+                        cx + halfW * 0.58f, top + carH * 0.02f,
+                    )
+                    // Right front fender
+                    cubicTo(
+                        cx + halfW * 0.96f, top + carH * 0.06f,
+                        cx + halfW * 1.02f, top + carH * 0.18f,
+                        cx + halfW * 0.98f, top + carH * 0.34f,
+                    )
+                    // Right body side -> rear haunch
+                    cubicTo(
+                        cx + halfW * 0.96f, top + carH * 0.58f,
+                        cx + halfW * 1.02f, top + carH * 0.76f,
+                        cx + halfW * 0.90f, top + carH * 0.92f,
+                    )
+                    // Rear bumper curve
+                    cubicTo(
+                        cx + halfW * 0.72f, bottom,
+                        cx - halfW * 0.72f, bottom,
+                        cx - halfW * 0.90f, top + carH * 0.92f,
+                    )
+                    // Left rear haunch -> body side
+                    cubicTo(
+                        cx - halfW * 1.02f, top + carH * 0.76f,
+                        cx - halfW * 0.96f, top + carH * 0.58f,
+                        cx - halfW * 0.98f, top + carH * 0.34f,
+                    )
+                    // Left front fender
+                    cubicTo(
+                        cx - halfW * 1.02f, top + carH * 0.18f,
+                        cx - halfW * 0.96f, top + carH * 0.06f,
+                        cx - halfW * 0.58f, top + carH * 0.02f,
+                    )
+                    close()
+                }
+
+                // Side mirrors
+                val mirrorY = top + carH * 0.29f
+                val mirrorW = halfW * 0.26f
+                val mirrorH = carH * 0.055f
                 drawRoundRect(
                     color = bodyFill,
-                    topLeft = Offset(left, top),
-                    size = Size(carW, carH),
-                    cornerRadius = CornerRadius(carW * 0.34f, carW * 0.34f),
+                    topLeft = Offset(cx - halfW - mirrorW * 0.78f, mirrorY),
+                    size = Size(mirrorW, mirrorH),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
                 )
                 drawRoundRect(
+                    color = bodyStroke,
+                    topLeft = Offset(cx - halfW - mirrorW * 0.78f, mirrorY),
+                    size = Size(mirrorW, mirrorH),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                    style = Stroke(width = 1.4.dp.toPx()),
+                )
+                drawRoundRect(
+                    color = bodyFill,
+                    topLeft = Offset(cx + halfW - mirrorW * 0.22f, mirrorY),
+                    size = Size(mirrorW, mirrorH),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                )
+                drawRoundRect(
+                    color = bodyStroke,
+                    topLeft = Offset(cx + halfW - mirrorW * 0.22f, mirrorY),
+                    size = Size(mirrorW, mirrorH),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                    style = Stroke(width = 1.4.dp.toPx()),
+                )
+
+                // Fill + stroke main body
+                drawPath(body, color = bodyFill)
+                drawPath(
+                    body,
                     color = if (unlocked) alertColor else bodyStroke,
-                    topLeft = Offset(left, top),
-                    size = Size(carW, carH),
-                    cornerRadius = CornerRadius(carW * 0.34f, carW * 0.34f),
-                    style = Stroke(width = 2.dp.toPx()),
+                    style = Stroke(width = 1.8.dp.toPx(), join = StrokeJoin.Round),
                 )
 
                 // Headlight beams when lights are ON
                 if (lightsOn) {
                     val beamL = Path().apply {
-                        moveTo(left + carW * 0.16f, top + 2f)
-                        lineTo(left - carW * 0.06f, 0f)
-                        lineTo(left + carW * 0.34f, 0f)
+                        moveTo(cx - halfW * 0.62f, top + carH * 0.03f)
+                        lineTo(cx - halfW * 0.95f, 0f)
+                        lineTo(cx - halfW * 0.22f, 0f)
                         close()
                     }
                     val beamR = Path().apply {
-                        moveTo(right - carW * 0.16f, top + 2f)
-                        lineTo(right + carW * 0.06f, 0f)
-                        lineTo(right - carW * 0.34f, 0f)
+                        moveTo(cx + halfW * 0.62f, top + carH * 0.03f)
+                        lineTo(cx + halfW * 0.95f, 0f)
+                        lineTo(cx + halfW * 0.22f, 0f)
                         close()
                     }
-                    drawPath(beamL, headlightColor.copy(alpha = 0.38f))
-                    drawPath(beamR, headlightColor.copy(alpha = 0.38f))
+                    drawPath(beamL, headlightColor.copy(alpha = 0.40f))
+                    drawPath(beamR, headlightColor.copy(alpha = 0.40f))
                 }
 
-                // Headlight strips
+                // LED headlight accents
                 drawLine(
-                    color = if (lightsOn) headlightColor else okColor.copy(alpha = 0.45f),
-                    start = Offset(left + carW * 0.14f, top + carH * 0.05f),
-                    end = Offset(left + carW * 0.34f, top + carH * 0.03f),
-                    strokeWidth = 3.dp.toPx(),
+                    color = if (lightsOn) headlightColor else okColor.copy(alpha = 0.55f),
+                    start = Offset(cx - halfW * 0.72f, top + carH * 0.055f),
+                    end = Offset(cx - halfW * 0.32f, top + carH * 0.03f),
+                    strokeWidth = 2.6.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
                 drawLine(
-                    color = if (lightsOn) headlightColor else okColor.copy(alpha = 0.45f),
-                    start = Offset(right - carW * 0.34f, top + carH * 0.03f),
-                    end = Offset(right - carW * 0.14f, top + carH * 0.05f),
-                    strokeWidth = 3.dp.toPx(),
+                    color = if (lightsOn) headlightColor else okColor.copy(alpha = 0.55f),
+                    start = Offset(cx + halfW * 0.32f, top + carH * 0.03f),
+                    end = Offset(cx + halfW * 0.72f, top + carH * 0.055f),
+                    strokeWidth = 2.6.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
 
-                // Bonnet highlight if open
+                // Rear taillight accents
+                drawLine(
+                    color = if (lightsOn) taillightColor else taillightColor.copy(alpha = 0.35f),
+                    start = Offset(cx - halfW * 0.70f, bottom - carH * 0.035f),
+                    end = Offset(cx - halfW * 0.32f, bottom - carH * 0.025f),
+                    strokeWidth = 2.4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = if (lightsOn) taillightColor else taillightColor.copy(alpha = 0.35f),
+                    start = Offset(cx + halfW * 0.32f, bottom - carH * 0.025f),
+                    end = Offset(cx + halfW * 0.70f, bottom - carH * 0.035f),
+                    strokeWidth = 2.4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+
+                // Sculpted hood crease lines (or bonnet alert fill)
                 if (bonnetOpen) {
-                    drawRoundRect(
-                        color = alertColor.copy(alpha = 0.32f),
-                        topLeft = Offset(left + carW * 0.10f, top + carH * 0.06f),
-                        size = Size(carW * 0.80f, carH * 0.17f),
-                        cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                    val bonnetPath = Path().apply {
+                        moveTo(cx - halfW * 0.65f, top + carH * 0.07f)
+                        lineTo(cx + halfW * 0.65f, top + carH * 0.07f)
+                        lineTo(cx + halfW * 0.78f, top + carH * 0.25f)
+                        lineTo(cx - halfW * 0.78f, top + carH * 0.25f)
+                        close()
+                    }
+                    drawPath(bonnetPath, alertColor.copy(alpha = 0.32f))
+                } else {
+                    drawLine(
+                        color = detailStroke,
+                        start = Offset(cx - halfW * 0.42f, top + carH * 0.08f),
+                        end = Offset(cx - halfW * 0.56f, top + carH * 0.24f),
+                        strokeWidth = 1.1.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = detailStroke,
+                        start = Offset(cx + halfW * 0.42f, top + carH * 0.08f),
+                        end = Offset(cx + halfW * 0.56f, top + carH * 0.24f),
+                        strokeWidth = 1.1.dp.toPx(),
+                        cap = StrokeCap.Round,
                     )
                 }
 
-                // Windshield
-                drawRoundRect(
-                    color = glassFill,
-                    topLeft = Offset(left + carW * 0.14f, top + carH * 0.24f),
-                    size = Size(carW * 0.72f, carH * 0.15f),
-                    cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
-                )
+                // Curved panoramic windshield
+                val windshield = Path().apply {
+                    moveTo(cx - halfW * 0.76f, top + carH * 0.27f)
+                    quadraticTo(cx, top + carH * 0.22f, cx + halfW * 0.76f, top + carH * 0.27f)
+                    lineTo(cx + halfW * 0.66f, top + carH * 0.41f)
+                    quadraticTo(cx, top + carH * 0.38f, cx - halfW * 0.66f, top + carH * 0.41f)
+                    close()
+                }
+                drawPath(windshield, glassFill)
 
-                // Roof / Sunroof
-                drawRoundRect(
-                    color = if (sunroofOpen) alertColor.copy(alpha = 0.38f) else glassFill.copy(alpha = 0.6f),
-                    topLeft = Offset(left + carW * 0.22f, top + carH * 0.43f),
-                    size = Size(carW * 0.56f, carH * 0.24f),
-                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
-                )
+                // Roof / sunroof panel
+                val roofTop = top + carH * 0.43f
+                val roofH = carH * 0.27f
                 if (sunroofOpen) {
                     drawRoundRect(
+                        color = alertColor.copy(alpha = 0.32f),
+                        topLeft = Offset(cx - halfW * 0.52f, roofTop),
+                        size = Size(carW * 0.52f, roofH),
+                        cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx()),
+                    )
+                    drawRoundRect(
                         color = alertColor,
-                        topLeft = Offset(left + carW * 0.22f, top + carH * 0.43f),
-                        size = Size(carW * 0.56f, carH * 0.24f),
-                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
-                        style = Stroke(width = 1.8.dp.toPx()),
+                        topLeft = Offset(cx - halfW * 0.52f, roofTop),
+                        size = Size(carW * 0.52f, roofH),
+                        cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx()),
+                        style = Stroke(width = 1.5.dp.toPx()),
+                    )
+                } else {
+                    drawRoundRect(
+                        color = detailStroke.copy(alpha = 0.28f),
+                        topLeft = Offset(cx - halfW * 0.54f, roofTop),
+                        size = Size(carW * 0.54f, roofH),
+                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                        style = Stroke(width = 1.dp.toPx()),
                     )
                 }
 
-                // Rear glass
-                drawRoundRect(
-                    color = glassFill,
-                    topLeft = Offset(left + carW * 0.18f, top + carH * 0.72f),
-                    size = Size(carW * 0.64f, carH * 0.12f),
-                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
-                )
+                // Curved rear glass
+                val rearGlass = Path().apply {
+                    moveTo(cx - halfW * 0.64f, top + carH * 0.73f)
+                    quadraticTo(cx, top + carH * 0.76f, cx + halfW * 0.64f, top + carH * 0.73f)
+                    lineTo(cx + halfW * 0.72f, top + carH * 0.86f)
+                    quadraticTo(cx, top + carH * 0.89f, cx - halfW * 0.72f, top + carH * 0.86f)
+                    close()
+                }
+                drawPath(rearGlass, glassFill)
 
                 // Trunk highlight if open
                 if (trunkOpen) {
                     drawRoundRect(
                         color = alertColor.copy(alpha = 0.35f),
-                        topLeft = Offset(left + carW * 0.12f, bottom - carH * 0.13f),
-                        size = Size(carW * 0.76f, carH * 0.11f),
+                        topLeft = Offset(cx - halfW * 0.72f, bottom - carH * 0.13f),
+                        size = Size(carW * 0.72f, carH * 0.10f),
                         cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
                     )
                 }
 
-                // Side door/window indicators (4 zones)
-                fun drawDoorIndicator(x: Float, yStart: Float, yEnd: Float, open: Boolean, isLeft: Boolean) {
-                    val color = if (open) alertColor else okColor.copy(alpha = 0.45f)
-                    val offsetX = if (open) (if (isLeft) -5.dp.toPx() else 5.dp.toPx()) else 0f
+                // Side door/window indicators (4 subtle curves hugging the fenders)
+                fun drawDoorIndicator(side: Float, yStart: Float, yEnd: Float, open: Boolean) {
+                    val color = if (open) alertColor else okColor.copy(alpha = 0.40f)
+                    val baseX = cx + side * (halfW + 4.dp.toPx())
+                    val swingX = if (open) side * 5.dp.toPx() else 0f
                     drawLine(
                         color = color,
-                        start = Offset(x + offsetX, yStart),
-                        end = Offset(x + offsetX, yEnd),
-                        strokeWidth = if (open) 3.5.dp.toPx() else 2.dp.toPx(),
+                        start = Offset(baseX, yStart),
+                        end = Offset(baseX + swingX, yEnd),
+                        strokeWidth = if (open) 3.dp.toPx() else 1.8.dp.toPx(),
                         cap = StrokeCap.Round,
                     )
                 }
 
-                drawDoorIndicator(left - 3.dp.toPx(), top + carH * 0.30f, top + carH * 0.50f, frontLeftOpen, isLeft = true)
-                drawDoorIndicator(right + 3.dp.toPx(), top + carH * 0.30f, top + carH * 0.50f, frontRightOpen, isLeft = false)
-                drawDoorIndicator(left - 3.dp.toPx(), top + carH * 0.54f, top + carH * 0.73f, rearLeftOpen, isLeft = true)
-                drawDoorIndicator(right + 3.dp.toPx(), top + carH * 0.54f, top + carH * 0.73f, rearRightOpen, isLeft = false)
+                drawDoorIndicator(-1f, top + carH * 0.36f, top + carH * 0.54f, frontLeftOpen)
+                drawDoorIndicator(1f, top + carH * 0.36f, top + carH * 0.54f, frontRightOpen)
+                drawDoorIndicator(-1f, top + carH * 0.58f, top + carH * 0.75f, rearLeftOpen)
+                drawDoorIndicator(1f, top + carH * 0.58f, top + carH * 0.75f, rearRightOpen)
             }
 
-            // Center lock badge on the roof
-            Icon(
-                imageVector = if (unlocked) Icons.Default.LockOpen else Icons.Default.Lock,
-                contentDescription = if (unlocked) "Unlocked" else "Locked",
-                tint = if (unlocked) alertColor else okColor,
-                modifier = Modifier.size(20.dp),
-            )
+            // Crisp circular lock badge centered on the roof
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(if (unlocked) scheme.errorContainer else scheme.surfaceContainerLowest)
+                    .border(
+                        width = 1.5.dp,
+                        color = if (unlocked) alertColor else okColor.copy(alpha = 0.65f),
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (unlocked) Icons.Default.LockOpen else Icons.Default.Lock,
+                    contentDescription = if (unlocked) "Unlocked" else "Locked",
+                    tint = if (unlocked) alertColor else okColor,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
 
         Column(

@@ -76,6 +76,10 @@ class VehicleRepository(
     fun historyFor(vin: String): Flow<List<com.bettermyskoda.core.model.VehicleSnapshot>> =
         historyStore.forVin(vin)
 
+    /** Locally recorded snapshots across all VINs (fleet overview in Metrics). */
+    val allHistory: Flow<Map<String, List<com.bettermyskoda.core.model.VehicleSnapshot>>> =
+        historyStore.history
+
     /** Outside temperature at the given coordinates (Open-Meteo, no API key). */
     suspend fun outsideTemperatureCelsius(latitude: Double, longitude: Double): Double? =
         weatherClient.currentTemperatureCelsius(latitude, longitude)

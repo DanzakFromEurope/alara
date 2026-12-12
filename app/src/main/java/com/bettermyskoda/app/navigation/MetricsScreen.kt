@@ -8,20 +8,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -38,14 +45,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import com.bettermyskoda.core.common.formatEpochMs
 import com.bettermyskoda.core.data.VehicleRepository
+import com.bettermyskoda.core.model.Account
+import com.bettermyskoda.core.model.CachedVehicle
+import com.bettermyskoda.core.model.LocalTrip
+import com.bettermyskoda.core.model.RefuelEvent
 import com.bettermyskoda.core.model.VehicleSnapshot
+import com.bettermyskoda.core.model.VehicleSpec
 import com.bettermyskoda.core.model.dailyDistances
 import com.bettermyskoda.core.model.distanceSince
+import com.bettermyskoda.core.model.estimatedConsumptionPer100Km
+import com.bettermyskoda.core.model.refuelEvents
+import com.bettermyskoda.core.model.tripJournal
 import com.bettermyskoda.core.ui.components.CardNote
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.HeroPanel
@@ -73,9 +90,13 @@ fun MetricsScreen(
 ) {
     val accounts by repository.accounts.collectAsState(initial = emptyList())
     val selectedVin by repository.lastVehicleVin.collectAsState(initial = null)
+    val allCache by repository.vehicleCache.collectAsState(initial = emptyMap())
+    val allHistory by repository.allHistory.collectAsState(initial = emptyMap())
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
+    var showFleet by remember { mutableStateOf(false) }
 
+    val allVins = remember(accounts) { accounts.flatMap { it.vehicleVins }.distinct() }
     val vin = selectedVin
     val account = accounts.find { vin != null && vin in it.vehicleVins }
     val cached by remember(vin) {
@@ -84,18 +105,42 @@ fun MetricsScreen(
     val history by remember(vin) {
         if (vin != null) repository.historyFor(vin) else kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsState(initial = emptyList())
+    val spec by remember(vin) {
+        if (vin != null) repository.specFor(vin) else kotlinx.coroutines.flow.flowOf(VehicleSpec())
+    }.collectAsState(initial = VehicleSpec())
 
     Scaffold(
-        topBar = { ScreenTitle("Metrics", caption = "Local odometer history") },
+        topBar = {
+            ScreenTitle(
+                title = "Metrics",
+                caption = if (showFleet) "Fleet overview (${allVins.size} cars)" else "Local odometer history",
+                trailing = if (allVins.size > 1) {
+                    {
+                        FilterChip(
+                            selected = showFleet,
+                            onClick = { showFleet = !showFleet },
+                            label = { Text(if (showFleet) "All cars" else "Fleet") },
+                            leadingIcon = {
+                                Icon(Icons.Default.DirectionsCar, contentDescription = null, Modifier.size(16.dp))
+                            },
+                        )
+                    }
+                } else null,
+            )
+        },
     ) { padding ->
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = {
-                if (vin == null || account == null || refreshing) return@PullToRefreshBox
+                if (refreshing) return@PullToRefreshBox
                 refreshing = true
                 scope.launch {
                     try {
-                        repository.refreshVehicle(account, vin)
+                        if (showFleet) {
+                            repository.refreshAll()
+                        } else if (vin != null && account != null) {
+                            repository.refreshVehicle(account, vin)
+                        }
                     } finally {
                         refreshing = false
                     }
@@ -105,6 +150,14 @@ fun MetricsScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            if (showFleet && allVins.size > 1) {
+                FleetMetricsList(
+                    accounts = accounts,
+                    allCache = allCache,
+                    allHistory = allHistory,
+                )
+                return@PullToRefreshBox
+            }
             if (vin == null || account == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
@@ -160,6 +213,25 @@ fun MetricsScreen(
                 }
                 item(key = "driving-$vin") {
                     DrivingDataCard(
+                        history = history,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                item(key = "heatmap-$vin") {
+                    DrivingHeatmapCard(
+                        history = history,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                item(key = "refuels-$vin") {
+                    RefuelCostCard(
+                        history = history,
+                        spec = spec,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                item(key = "trips-$vin") {
+                    TripJournalCard(
                         history = history,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
@@ -390,6 +462,363 @@ private fun WeekBars(days: List<Pair<LocalDate, Double>>, modifier: Modifier = M
         }
     }
 }
+
+/** 5-week (35-day) calendar heatmap of daily km driven, GitHub-style in Skoda mint/emerald. */
+@Composable
+private fun DrivingHeatmapCard(
+    history: List<VehicleSnapshot>,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val (days, maxKm) = remember(history) {
+        val today = LocalDate.now()
+        val byDay = history.dailyDistances().associate { it.day to it.km }
+        val list = (34 downTo 0).map { offset ->
+            val d = today.minusDays(offset.toLong())
+            d to (byDay[d] ?: 0.0)
+        }
+        list to (list.maxOfOrNull { it.second } ?: 0.0).coerceAtLeast(1.0)
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CalendarMonth, null, Modifier.size(16.dp), tint = scheme.primary)
+                Spacer(Modifier.width(8.dp))
+                MicroLabel("35-day activity heatmap")
+            }
+            Spacer(Modifier.height(12.dp))
+            Hairline()
+            Spacer(Modifier.height(12.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                days.chunked(7).forEach { week ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        week.forEach { (_, km) ->
+                            val intensity = if (km <= 0.0) 0f else (km / maxKm).toFloat().coerceIn(0.22f, 1f)
+                            val cellColor = if (intensity == 0f) {
+                                scheme.surfaceContainerHighest
+                            } else {
+                                scheme.primary.copy(alpha = intensity)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1.35f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(cellColor),
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MicroLabel("5 weeks ago")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MicroLabel("Less")
+                    listOf(0f, 0.30f, 0.62f, 1f).forEach { alpha ->
+                        Box(
+                            Modifier
+                                .size(10.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(
+                                    if (alpha == 0f) scheme.surfaceContainerHighest else scheme.primary.copy(alpha = alpha),
+                                ),
+                        )
+                    }
+                    MicroLabel("More")
+                }
+                MicroLabel("Today")
+            }
+        }
+    }
+}
+
+/** Automatic refuel / recharge session log & local cost/100 km estimate. */
+@Composable
+private fun RefuelCostCard(
+    history: List<VehicleSnapshot>,
+    spec: VehicleSpec,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val events = remember(history) { history.refuelEvents(maxEvents = 6) }
+    val consumption = remember(history, spec.tankCapacityLitres) {
+        spec.tankCapacityLitres?.let { history.estimatedConsumptionPer100Km(it) }
+    }
+    val last30Km = remember(history) {
+        history.distanceSince(System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000)
+    }
+    val costPer100 = if (consumption != null && spec.energyPricePerUnit != null) {
+        consumption * spec.energyPricePerUnit!!
+    } else null
+    val monthlySpend = if (costPer100 != null && last30Km > 0) {
+        costPer100 * (last30Km / 100.0)
+    } else null
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.LocalGasStation, null, Modifier.size(16.dp), tint = scheme.primary)
+                Spacer(Modifier.width(8.dp))
+                MicroLabel("Refuels, charges & cost")
+            }
+            Spacer(Modifier.height(12.dp))
+            Hairline()
+            Spacer(Modifier.height(10.dp))
+
+            if (consumption != null) {
+                val stats = buildList {
+                    add(Stat("Consumption", String.format(Locale.ROOT, "%.1f", consumption), "l/100"))
+                    costPer100?.let { add(Stat("Cost / 100 km", String.format(Locale.ROOT, "%.0f", it), null)) }
+                    monthlySpend?.let { add(Stat("30d spend", String.format(Locale.ROOT, "%.0f", it), null)) }
+                }
+                StatStrip(stats, bordered = false)
+                Spacer(Modifier.height(10.dp))
+                Hairline()
+                Spacer(Modifier.height(8.dp))
+            } else if (spec.tankCapacityLitres == null || spec.energyPricePerUnit == null) {
+                CardNote(
+                    "Add tank/battery capacity & energy price under Car → Car details to unlock automatic cost/100 km estimates.",
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+
+            if (events.isEmpty()) {
+                CardNote("No refuel or charge sessions detected yet. Upward jumps of ≥ 8% are logged automatically.")
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    events.forEach { ev ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = if (ev.isElectric) {
+                                        "Charged +${ev.deltaPercent.roundToInt()}% → ${ev.toPercent.roundToInt()}%"
+                                    } else {
+                                        "Refuelled +${ev.deltaPercent.roundToInt()}% → ${ev.toPercent.roundToInt()}%"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                val sub = buildList {
+                                    add(formatEpochMs(ev.ts, "d MMM, HH:mm"))
+                                    ev.kmSincePrevious?.let { add("$it km since last") }
+                                }.joinToString(" · ")
+                                Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                            }
+                            ev.mileageKm?.let {
+                                MicroLabel("$it km")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Local parking & trip journal rebuilt from parking-position changes between refreshes. */
+@Composable
+private fun TripJournalCard(
+    history: List<VehicleSnapshot>,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val trips = remember(history) { history.tripJournal(maxTrips = 6) }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Place, null, Modifier.size(16.dp), tint = scheme.primary)
+                Spacer(Modifier.width(8.dp))
+                MicroLabel("Recent trips & stops")
+            }
+            Spacer(Modifier.height(12.dp))
+            Hairline()
+            Spacer(Modifier.height(10.dp))
+
+            if (trips.isEmpty()) {
+                CardNote("Trips are logged automatically whenever the car parks at a new location (> 150 m away).")
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    trips.forEach { trip ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                val routeTitle = when {
+                                    !trip.fromAddress.isNullOrBlank() && !trip.toAddress.isNullOrBlank() ->
+                                        "${trip.fromAddress} → ${trip.toAddress}"
+                                    !trip.toAddress.isNullOrBlank() -> "Parked at ${trip.toAddress}"
+                                    else -> "Trip recorded"
+                                }
+                                Text(
+                                    text = routeTitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = formatEpochMs(trip.arrivedAtMs, "d MMM, HH:mm"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                            trip.distanceKm?.let { km ->
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "$km km",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = scheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Multi-car fleet comparison across all vehicles in the garage. */
+@Composable
+private fun FleetMetricsList(
+    accounts: List<Account>,
+    allCache: Map<String, CachedVehicle>,
+    allHistory: Map<String, List<VehicleSnapshot>>,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val rows = remember(accounts, allCache, allHistory) {
+        val now = System.currentTimeMillis()
+        val cutoff7 = now - 7L * 24 * 60 * 60 * 1000
+        val cutoff30 = now - 30L * 24 * 60 * 60 * 1000
+        accounts.flatMap { acc ->
+            acc.vehicleVins.map { vin ->
+                val state = allCache[vin]?.state
+                val hist = allHistory[vin].orEmpty()
+                val name = acc.label.ifBlank { state?.name ?: vin }
+                val km7 = hist.distanceSince(cutoff7)
+                val km30 = hist.distanceSince(cutoff30)
+                val rangeKm = state?.fuelStatus?.totalRangeInKm
+                    ?: state?.charging?.batteryRangeInMeters?.let { it / 1000.0 }
+                val engine = state?.fuelStatus?.primaryEngine ?: state?.fuelStatus?.secondaryEngine
+                val pct = engine?.let { if (it.engineType == "ELECTRIC") it.stateOfChargeInPercent else it.fuelLevelInPercent }
+                    ?: state?.charging?.batterySocInPercent?.toDouble()
+                FleetCarSummary(vin, name, km7, km30, rangeKm, pct)
+            }
+        }
+    }
+    val total7 = rows.sumOf { it.km7 }
+    val total30 = rows.sumOf { it.km30 }
+    val maxCar30 = (rows.maxOfOrNull { it.km30 } ?: 0.0).coerceAtLeast(1.0)
+
+    LazyColumn(
+        contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item(key = "fleet-summary") {
+            StatStrip(
+                stats = listOf(
+                    Stat("Fleet 7d", "${total7.roundToInt()}", "km"),
+                    Stat("Fleet 30d", "${total30.roundToInt()}", "km"),
+                    Stat("Cars", "${rows.size}", null),
+                ),
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+        item(key = "fleet-breakdown") {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+            ) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.DirectionsCar, null, Modifier.size(16.dp), tint = scheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        MicroLabel("30-day breakdown by car")
+                    }
+                    Hairline()
+                    rows.forEach { car ->
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                Text(car.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val meta = buildList {
+                                    add("${car.km30.roundToInt()} km (30d)")
+                                    car.rangeKm?.let { add("${it.roundToInt()} km range") }
+                                    car.energyPercent?.let { add("${it.roundToInt()}%") }
+                                }.joinToString(" · ")
+                                Text(meta, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(scheme.surfaceContainerHighest),
+                            ) {
+                                if (car.km30 > 0.0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth((car.km30 / maxCar30).toFloat().coerceIn(0.06f, 1f))
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(scheme.primary),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class FleetCarSummary(
+    val vin: String,
+    val name: String,
+    val km7: Double,
+    val km30: Double,
+    val rangeKm: Double?,
+    val energyPercent: Double?,
+)
 
 /** State words read better in sentence case: NOT_CHARGING -> "Not charging". */
 private fun sentenceCase(raw: String): String {

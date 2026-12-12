@@ -4,6 +4,7 @@ import android.content.Context
 import com.bettermyskoda.core.common.AppDispatchers
 import com.bettermyskoda.core.model.VehicleSnapshot
 import com.bettermyskoda.core.model.VehicleState
+import com.bettermyskoda.core.model.haversineMeters
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.CoroutineScope
@@ -49,18 +50,28 @@ class VehicleHistoryStore(
             ensureLoaded()
             val engine = state.fuelStatus?.primaryEngine ?: state.fuelStatus?.secondaryEngine
             val mileage = state.odometer?.mileageInKm
+            val parking = state.parkingPosition
             val snapshot = VehicleSnapshot(
                 ts = nowMs,
                 mileageKm = mileage,
                 fuelPercent = engine?.fuelLevelInPercent,
-                socPercent = engine?.stateOfChargeInPercent,
-                rangeKm = state.fuelStatus?.totalRangeInKm,
+                socPercent = engine?.stateOfChargeInPercent ?: state.charging?.batterySocInPercent?.toDouble(),
+                rangeKm = state.fuelStatus?.totalRangeInKm
+                    ?: state.charging?.batteryRangeInMeters?.let { it / 1000.0 },
+                latitude = parking?.latitude,
+                longitude = parking?.longitude,
+                address = parking?.formattedAddress,
             )
             synchronized(this@VehicleHistoryStore) {
                 val all = _history.value.toMutableMap()
                 val list = (all[vin] ?: emptyList()).toMutableList()
                 val last = list.lastOrNull()
-                val unchanged = last != null &&
+                val movedPlace = last != null &&
+                    snapshot.latitude != null && snapshot.longitude != null &&
+                    (last.latitude == null || last.longitude == null ||
+                        haversineMeters(last.latitude!!, last.longitude!!, snapshot.latitude!!, snapshot.longitude!!) > 150.0)
+                val unchanged = !movedPlace &&
+                    last != null &&
                     last.mileageKm == snapshot.mileageKm &&
                     last.fuelPercent == snapshot.fuelPercent &&
                     last.socPercent == snapshot.socPercent &&

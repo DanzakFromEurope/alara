@@ -3,6 +3,10 @@ package com.bettermyskoda.core.model
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * One point-in-time reading of a car, recorded locally every time we fetch a fresh
@@ -15,9 +19,30 @@ data class VehicleSnapshot(
     val fuelPercent: Double?,
     val socPercent: Double?,
     val rangeKm: Double?,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val address: String? = null,
 )
 
 data class DailyDistance(val day: LocalDate, val km: Double)
+
+/** Detected refuel or EV recharge between two local snapshots. */
+data class RefuelEvent(
+    val ts: Long,
+    val deltaPercent: Double,
+    val toPercent: Double,
+    val isElectric: Boolean,
+    val mileageKm: Long?,
+    val kmSincePrevious: Long?,
+)
+
+/** Local trip inferred from two snapshots at distinct parking positions. */
+data class LocalTrip(
+    val arrivedAtMs: Long,
+    val fromAddress: String?,
+    val toAddress: String?,
+    val distanceKm: Long?,
+)
 
 /** Distance driven per local day, inferred from positive odometer deltas between snapshots. */
 fun List<VehicleSnapshot>.dailyDistances(): List<DailyDistance> = groupByDay { prev, cur ->
@@ -80,4 +105,86 @@ private fun List<VehicleSnapshot>.sumDeltas(delta: (VehicleSnapshot, VehicleSnap
         total += delta(sorted[i - 1], sorted[i]) ?: 0.0
     }
     return total
+}
+
+/**
+ * Detects refuel / EV recharge sessions from upward jumps (>= 8%) in fuel or battery level
+ * between consecutive local snapshots. Returned newest-first.
+ */
+fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 10): List<RefuelEvent> {
+    val sorted = sortedBy { it.ts }
+    val events = mutableListOf<RefuelEvent>()
+    var lastEventMileage: Long? = null
+    for (i in 1 until sorted.size) {
+        val prev = sorted[i - 1]
+        val cur = sorted[i]
+        val fuelJump = if (prev.fuelPercent != null && cur.fuelPercent != null) cur.fuelPercent - prev.fuelPercent else 0.0
+        val socJump = if (prev.socPercent != null && cur.socPercent != null) cur.socPercent - prev.socPercent else 0.0
+        val (jump, toPct, isElectric) = when {
+            socJump >= 8.0 && socJump >= fuelJump -> Triple(socJump, cur.socPercent!!, true)
+            fuelJump >= 8.0 -> Triple(fuelJump, cur.fuelPercent!!, false)
+            else -> continue
+        }
+        val kmSince = if (cur.mileageKm != null && lastEventMileage != null) {
+            (cur.mileageKm - lastEventMileage).takeIf { it > 0 }
+        } else {
+            null
+        }
+        events += RefuelEvent(
+            ts = cur.ts,
+            deltaPercent = jump,
+            toPercent = toPct,
+            isElectric = isElectric,
+            mileageKm = cur.mileageKm,
+            kmSincePrevious = kmSince,
+        )
+        if (cur.mileageKm != null) lastEventMileage = cur.mileageKm
+    }
+    return events.asReversed().take(maxEvents)
+}
+
+/**
+ * Derives recent local trips / parking transitions whenever consecutive snapshots with GPS
+ * coordinates are > 150 m apart (or odometer increased >= 1 km). Returned newest-first.
+ */
+fun List<VehicleSnapshot>.tripJournal(maxTrips: Int = 8): List<LocalTrip> {
+    val sorted = sortedBy { it.ts }
+    val trips = mutableListOf<LocalTrip>()
+    var prevStop: VehicleSnapshot? = null
+    for (cur in sorted) {
+        val lat = cur.latitude ?: continue
+        val lon = cur.longitude ?: continue
+        val prev = prevStop
+        if (prev != null && prev.latitude != null && prev.longitude != null) {
+            val movedM = haversineMeters(prev.latitude, prev.longitude, lat, lon)
+            val odoDelta = if (cur.mileageKm != null && prev.mileageKm != null) {
+                (cur.mileageKm - prev.mileageKm).takeIf { it > 0 }
+            } else {
+                null
+            }
+            if (movedM > 150.0 || (odoDelta != null && odoDelta >= 2L)) {
+                trips += LocalTrip(
+                    arrivedAtMs = cur.ts,
+                    fromAddress = prev.address?.substringBefore(','),
+                    toAddress = cur.address?.substringBefore(','),
+                    distanceKm = odoDelta,
+                )
+                prevStop = cur
+            }
+        } else {
+            prevStop = cur
+        }
+    }
+    return trips.asReversed().take(maxTrips)
+}
+
+/** Great-circle distance in metres between two WGS-84 coordinates. */
+fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+    val r = 6_371_000.0
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLon = Math.toRadians(lon2 - lon1)
+    val a = sin(dLat / 2) * sin(dLat / 2) +
+        cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
+        sin(dLon / 2) * sin(dLon / 2)
+    return 2 * r * atan2(sqrt(a), sqrt(1 - a))
 }

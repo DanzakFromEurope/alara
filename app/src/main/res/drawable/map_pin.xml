@@ -1,33 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Modern circular beacon pin: translucent mint halo, crisp white ring, Skoda emerald core & car glyph. -->
+<!-- Modern teardrop location pin: soft shadow, white border, Skoda emerald body & electric-mint car glyph. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="52dp"
-    android:height="52dp"
-    android:viewportWidth="52"
-    android:viewportHeight="52">
+    android:width="46dp"
+    android:height="58dp"
+    android:viewportWidth="46"
+    android:viewportHeight="58">
 
-    <!-- Soft translucent mint outer halo -->
+    <!-- Soft ground shadow at pin tip -->
     <path
-        android:fillColor="#3378FAAE"
-        android:pathData="M26,26 m-24,0 a24,24 0 1,0 48,0 a24,24 0 1,0 -48,0" />
+        android:fillColor="#24000000"
+        android:pathData="M23,54 m-9,0 a9,3.2 0 1,0 18,0 a9,3.2 0 1,0 -18,0" />
 
-    <!-- Subtle drop shadow behind the badge -->
-    <path
-        android:fillColor="#26000000"
-        android:pathData="M26,28 m-15.5,0 a15.5,15.5 0 1,0 31,0 a15.5,15.5 0 1,0 -31,0" />
-
-    <!-- Crisp white outer ring -->
+    <!-- Crisp white outer teardrop border -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M26,26 m-15.5,0 a15.5,15.5 0 1,0 31,0 a15.5,15.5 0 1,0 -31,0" />
+        android:pathData="M23,54 C23,54 42,34.5 42,21.5 A19,19 0 1,0 4,21.5 C4,34.5 23,54 23,54 Z" />
 
-    <!-- Deep Skoda emerald core -->
+    <!-- Deep Skoda emerald teardrop body -->
     <path
         android:fillColor="#FF0E3A2F"
-        android:pathData="M26,26 m-12.5,0 a12.5,12.5 0 1,0 25,0 a12.5,12.5 0 1,0 -25,0" />
+        android:pathData="M23,50.5 C23,50.5 39.2,33.2 39.2,21.5 A16.2,16.2 0 1,0 6.8,21.5 C6.8,33.2 23,50.5 23,50.5 Z" />
+
+    <!-- Subtle electric-mint inner ring -->
+    <path
+        android:strokeColor="#5578FAAE"
+        android:strokeWidth="1.2"
+        android:fillColor="#00000000"
+        android:pathData="M23,21.5 m-12.5,0 a12.5,12.5 0 1,0 25,0 a12.5,12.5 0 1,0 -25,0" />
 
     <!-- Minimalist car silhouette in electric mint -->
     <path
         android:fillColor="#FF78FAAE"
-        android:pathData="M31.92,21.01C31.72,20.42 31.16,20 30.5,20h-9c-0.66,0 -1.21,0.42 -1.42,1.01L18,27v6c0,0.55 0.45,1 1,1h1c0.55,0 1,-0.45 1,-1v-1h10v1c0,0.55 0.45,1 1,1h1c0.55,0 1,-0.45 1,-1v-6L31.92,21.01zM21.5,30c-0.83,0 -1.5,-0.67 -1.5,-1.5S20.67,27 21.5,27s1.5,0.67 1.5,1.5S22.33,30 21.5,30zM30.5,30c-0.83,0 -1.5,-0.67 -1.5,-1.5s0.67,-1.5 1.5,-1.5s1.5,0.67 1.5,1.5S31.33,30 30.5,30zM20,25l1.5,-4.5h9L32,25H20z" />
+        android:pathData="M28.92,16.51C28.72,15.92 28.16,15.5 27.5,15.5h-9c-0.66,0 -1.21,0.42 -1.42,1.01L15,22.5v6c0,0.55 0.45,1 1,1h1c0.55,0 1,-0.45 1,-1v-1h10v1c0,0.55 0.45,1 1,1h1c0.55,0 1,-0.45 1,-1v-6L28.92,16.51zM18.5,25.5c-0.83,0 -1.5,-0.67 -1.5,-1.5s0.67,-1.5 1.5,-1.5s1.5,0.67 1.5,1.5S19.33,25.5 18.5,25.5zM27.5,25.5c-0.83,0 -1.5,-0.67 -1.5,-1.5s0.67,-1.5 1.5,-1.5s1.5,0.67 1.5,1.5S28.33,25.5 27.5,25.5zM17,20.5l1.5,-4.5h9l1.5,4.5H17z" />
 </vector>

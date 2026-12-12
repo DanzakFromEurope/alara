@@ -400,7 +400,7 @@ private fun OsmMap(
         update = { map ->
             val pin = markers[0] ?: Marker(map).apply {
                 icon = pinIcon
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                 setOnMarkerClickListener { _, _ -> true }
                 markers[0] = this
                 map.overlays.add(this)
