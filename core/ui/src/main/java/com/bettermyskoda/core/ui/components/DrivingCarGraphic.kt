@@ -1,0 +1,694 @@
+package com.bettermyskoda.core.ui.components
+
+import android.graphics.Bitmap
+import android.util.LruCache
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import coil3.ImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+/** Normalized wheel circle in bitmap coordinates (0..1 relative to bitmap width/height). */
+private data class NormalizedWheel(
+    val cxFraction: Float,
+    val cyFraction: Float,
+    val radiusHeightFraction: Float,
+)
+
+private data class LoadedCarArt(
+    val image: ImageBitmap,
+    val wheels: List<NormalizedWheel>,
+)
+
+/** Bounded in-memory LRU cache of cropped car renders + detected wheel circles keyed by renderUrl. */
+private val carArtCache = LruCache<String, LoadedCarArt>(6)
+
+/**
+ * Top-of-screen car stage inspired by the official MySkoda app:
+ * - Drives in from the right edge and brakes to a stop ~2/3 across from the right.
+ * - Spins the car's actual wheels in sync with horizontal travel (zero slip).
+ * - When [exitRequested] becomes true, accelerates off the left edge and calls
+ *   [onExitAnimationFinished] so the caller can switch tabs.
+ */
+@Composable
+fun DrivingCarStage(
+    renderUrl: String?,
+    imageLoader: ImageLoader,
+    exitRequested: Boolean,
+    onExitAnimationFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+    carCount: Int = 1,
+    currentCarIndex: Int = 0,
+    onSwipeNextCar: (() -> Unit)? = null,
+    onSwipePreviousCar: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    var carArt by remember(renderUrl) {
+        mutableStateOf<LoadedCarArt?>(renderUrl?.let { carArtCache[it] })
+    }
+
+    LaunchedEffect(renderUrl, imageLoader) {
+        if (renderUrl.isNullOrBlank()) {
+            carArt = null
+            return@LaunchedEffect
+        }
+        carArtCache[renderUrl]?.let { cached ->
+            carArt = cached
+            return@LaunchedEffect
+        }
+        val loaded = withContext(Dispatchers.Default) {
+            val request = ImageRequest.Builder(context)
+                .data(renderUrl)
+                .allowHardware(false)
+                .build()
+            val result = imageLoader.execute(request)
+            if (result is SuccessResult) {
+                val rawBmp = result.image.toBitmap()
+                val cropped = cropTransparentPadding(rawBmp)
+                LoadedCarArt(
+                    image = cropped.asImageBitmap(),
+                    wheels = detectWheelCircles(cropped),
+                )
+            } else {
+                null
+            }
+        }
+        if (loaded != null) {
+            carArtCache.put(renderUrl, loaded)
+        }
+        carArt = loaded
+    }
+
+    val latestOnExit by rememberUpdatedState(onExitAnimationFinished)
+    val latestOnNext by rememberUpdatedState(onSwipeNextCar)
+    val latestOnPrev by rememberUpdatedState(onSwipePreviousCar)
+    val fallbackTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+    val dotActive = MaterialTheme.colorScheme.primary
+    val dotIdle = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+    val scope = rememberCoroutineScope()
+    val canSwipe = carCount > 1 && (onSwipeNextCar != null || onSwipePreviousCar != null)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(210.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val density = LocalDensity.current
+        val stageWidthPx = with(density) { maxWidth.toPx() }
+        val stageHeightPx = with(density) { maxHeight.toPx() }
+        val swipeThresholdPx = with(density) { 56.dp.toPx() }
+
+        // Normalized horizontal progress:
+        //  +1.0 = off-screen right
+        //   0.0 = resting position (~2/3 across from right)
+        //  -1.0 = off-screen left
+        val travelProgress = remember { Animatable(1f) }
+        var isSwipingOut by remember { mutableStateOf(false) }
+
+        // Same linear rolling speed (px/s) for both drive-in and drive-off.
+        val speedPxPerSec = (stageWidthPx * 0.42f).coerceAtLeast(180f)
+        val approxDrawW = stageWidthPx * 1.32f
+        val driveInDistPx = approxDrawW * (2f / 3f + 0.05f)
+        val driveOutDistPx = stageWidthPx + approxDrawW * (1.05f - 2f / 3f)
+        val driveInMs = ((driveInDistPx / speedPxPerSec) * 1000f).roundToInt().coerceIn(900, 2600)
+        val driveOutMs = ((driveOutDistPx / speedPxPerSec) * 1000f).roundToInt().coerceIn(900, 3200)
+
+        // Drive-in animation when the stage first appears (steady natural roll to a gentle stop).
+        LaunchedEffect(Unit) {
+            travelProgress.snapTo(1f)
+            travelProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = driveInMs,
+                    easing = CubicBezierEasing(0.22f, 0.78f, 0.36f, 1.0f),
+                ),
+            )
+        }
+
+        // Drive-off animation before switching away from the Car tab (same speed as drive-in).
+        LaunchedEffect(exitRequested) {
+            if (exitRequested && !isSwipingOut) {
+                travelProgress.animateTo(
+                    targetValue = -1f,
+                    animationSpec = tween(
+                        durationMillis = driveOutMs,
+                        easing = CubicBezierEasing(0.36f, 0.0f, 0.78f, 0.22f),
+                    ),
+                )
+                latestOnExit()
+            }
+        }
+
+        val swipeModifier = if (canSwipe) {
+            Modifier.pointerInput(carCount) {
+                var totalDragPx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { totalDragPx = 0f },
+                    onHorizontalDrag = { _, dragAmount ->
+                        if (isSwipingOut || exitRequested) return@detectHorizontalDragGestures
+                        totalDragPx += dragAmount
+                        val deltaProgress = (dragAmount / driveInDistPx)
+                        scope.launch {
+                            travelProgress.snapTo((travelProgress.value + deltaProgress).coerceIn(-0.45f, 0.45f))
+                        }
+                    },
+                    onDragCancel = {
+                        if (isSwipingOut || exitRequested) return@detectHorizontalDragGestures
+                        scope.launch {
+                            travelProgress.animateTo(0f, tween(220))
+                        }
+                    },
+                    onDragEnd = {
+                        if (isSwipingOut || exitRequested) return@detectHorizontalDragGestures
+                        when {
+                            totalDragPx <= -swipeThresholdPx && latestOnNext != null -> {
+                                isSwipingOut = true
+                                scope.launch {
+                                    travelProgress.animateTo(
+                                        targetValue = -1f,
+                                        animationSpec = tween(
+                                            durationMillis = (driveOutMs * 0.75f).roundToInt(),
+                                            easing = CubicBezierEasing(0.36f, 0.0f, 0.78f, 0.22f),
+                                        ),
+                                    )
+                                    latestOnNext?.invoke()
+                                }
+                            }
+                            totalDragPx >= swipeThresholdPx && latestOnPrev != null -> {
+                                isSwipingOut = true
+                                scope.launch {
+                                    travelProgress.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(
+                                            durationMillis = (driveInMs * 0.75f).roundToInt(),
+                                            easing = CubicBezierEasing(0.36f, 0.0f, 0.78f, 0.22f),
+                                        ),
+                                    )
+                                    latestOnPrev?.invoke()
+                                }
+                            }
+                            else -> {
+                                scope.launch {
+                                    travelProgress.animateTo(0f, tween(220))
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+        } else {
+            Modifier
+        }
+
+        val art = carArt
+        if (art == null) {
+            Box(Modifier.fillMaxSize().then(swipeModifier), contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Default.DirectionsCar,
+                    contentDescription = null,
+                    tint = fallbackTint,
+                    modifier = Modifier.fillMaxSize(0.45f),
+                )
+            }
+            return@BoxWithConstraints
+        }
+
+        val clipPath = remember { Path() }
+
+        Canvas(modifier = Modifier.fillMaxSize().then(swipeModifier)) {
+            val bmpW = art.image.width.toFloat().coerceAtLeast(1f)
+            val bmpH = art.image.height.toFloat().coerceAtLeast(1f)
+            val aspect = bmpW / bmpH
+
+            // Size the tightly-cropped car boldly so its front 2/3 fills ~88% of the screen
+            // width (MySkoda style), with the rear 1/3 cropped off the right edge at rest.
+            val maxCarHeight = stageHeightPx * 0.88f
+            val targetCarWidth = stageWidthPx * 1.32f
+            var drawW = targetCarWidth
+            var drawH = drawW / aspect
+            if (drawH > maxCarHeight) {
+                drawH = maxCarHeight
+                drawW = drawH * aspect
+            }
+
+            // Resting X: only the front 2/3 of the car is visible; rear 1/3 stays off-screen right.
+            val restLeftX = stageWidthPx - drawW * (2f / 3f)
+            val offRightX = stageWidthPx + drawW * 0.05f
+            val offLeftX = -drawW * 1.05f
+
+            val p = travelProgress.value
+            val currentLeftX = if (p >= 0f) {
+                restLeftX + (offRightX - restLeftX) * p
+            } else {
+                restLeftX + (restLeftX - offLeftX) * p
+            }
+            val topY = (stageHeightPx - drawH) * 0.5f
+
+            // Physical wheel rotation coupled to horizontal travel distance (zero slip).
+            // The detected radius is the alloy rim (~75% of the full tire rolling radius).
+            val deltaX = currentLeftX - restLeftX
+            val rimRadiusPx = (art.wheels.firstOrNull()?.radiusHeightFraction ?: 0.155f) * drawH
+            val rollingRadiusPx = rimRadiusPx / 0.75f
+            val wheelAngleDeg = if (rollingRadiusPx > 1f) {
+                ((deltaX / rollingRadiusPx) * (180.0 / PI)).toFloat()
+            } else {
+                0f
+            }
+
+            val dstOffset = IntOffset(currentLeftX.roundToInt(), topY.roundToInt())
+            val dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1))
+
+            // 1. Draw the full car body.
+            drawImage(
+                image = art.image,
+                dstOffset = dstOffset,
+                dstSize = dstSize,
+            )
+
+            // 2. Overlay each wheel circle rotated by wheelAngleDeg so the real rims spin.
+            if (wheelAngleDeg != 0f) {
+                art.wheels.forEach { wheel ->
+                    val cx = currentLeftX + wheel.cxFraction * drawW
+                    val cy = topY + wheel.cyFraction * drawH
+                    val radius = wheel.radiusHeightFraction * drawH
+                    clipPath.reset()
+                    clipPath.addOval(Rect(center = Offset(cx, cy), radius = radius))
+                    clipPath(clipPath) {
+                        rotate(degrees = wheelAngleDeg, pivot = Offset(cx, cy)) {
+                            drawImage(
+                                image = art.image,
+                                dstOffset = dstOffset,
+                                dstSize = dstSize,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (carCount > 1) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(carCount) { idx ->
+                    Box(
+                        modifier = Modifier
+                            .size(if (idx == currentCarIndex) 7.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(if (idx == currentCarIndex) dotActive else dotIdle),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Crops excess transparent padding around a side-profile car render so sizing and
+ * 2/3 framing are based on the actual car body rather than empty canvas margins.
+ */
+private fun cropTransparentPadding(bitmap: Bitmap): Bitmap {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 16 || h < 16) return bitmap
+
+    val step = max(1, w / 240)
+    var minX = w
+    var maxX = 0
+    var minY = h
+    var maxY = 0
+    for (y in 0 until h step step) {
+        for (x in 0 until w step step) {
+            if (((bitmap.getPixel(x, y) ushr 24) and 0xFF) > 16) {
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+            }
+        }
+    }
+    if (maxX <= minX || maxY <= minY) return bitmap
+    val pad = step * 2
+    val left = (minX - pad).coerceAtLeast(0)
+    val top = (minY - pad).coerceAtLeast(0)
+    val right = (maxX + pad).coerceAtMost(w - 1)
+    val bottom = (maxY + pad).coerceAtMost(h - 1)
+    val cropW = (right - left + 1).coerceAtLeast(1)
+    val cropH = (bottom - top + 1).coerceAtLeast(1)
+    return if (cropW == w && cropH == h) bitmap else Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
+}
+
+/**
+ * Two-stage universal wheel-rim detector:
+ * 1. Coarse dark-tire localization on a ~260px downsampled image.
+ * 2. Full-resolution inward radial scan (96 rays from the dark rubber tire to the outermost
+ *    machined rim-lip edge) + RANSAC & Kasa least-squares circle fit for sub-pixel hub & rim accuracy.
+ */
+private fun detectWheelCircles(bitmap: Bitmap): List<NormalizedWheel> {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 32 || h < 32) return defaultWheels()
+
+    // Extract full-res luma & alpha once for fast O(1) ray lookups.
+    val fullPixels = IntArray(w * h)
+    bitmap.getPixels(fullPixels, 0, w, 0, 0, w, h)
+    val fullAlpha = IntArray(w * h)
+    val fullLuma = FloatArray(w * h)
+    for (i in fullPixels.indices) {
+        val p = fullPixels[i]
+        fullAlpha[i] = (p ushr 24) and 0xFF
+        val r = (p ushr 16) and 0xFF
+        val g = (p ushr 8) and 0xFF
+        val b = p and 0xFF
+        fullLuma[i] = 0.299f * r + 0.587f * g + 0.114f * b
+    }
+
+    // --- Stage 1: Coarse localization on ~260px wide downsample ---
+    val sw = min(w, 260)
+    val scale = sw.toFloat() / w.toFloat()
+    val sh = (h * scale).roundToInt().coerceAtLeast(16)
+    val small = if (sw == w && sh == h) bitmap else Bitmap.createScaledBitmap(bitmap, sw, sh, true)
+    val sPixels = IntArray(sw * sh)
+    small.getPixels(sPixels, 0, sw, 0, 0, sw, sh)
+    if (small !== bitmap) small.recycle()
+
+    val sAlpha = IntArray(sw * sh)
+    val sLuma = FloatArray(sw * sh)
+    for (i in sPixels.indices) {
+        val p = sPixels[i]
+        sAlpha[i] = (p ushr 24) and 0xFF
+        val r = (p ushr 16) and 0xFF
+        val g = (p ushr 8) and 0xFF
+        val b = p and 0xFF
+        sLuma[i] = 0.299f * r + 0.587f * g + 0.114f * b
+    }
+
+    val dirsC = 24
+    val cosC = FloatArray(dirsC) { i -> cos(2.0 * PI * i / dirsC).toFloat() }
+    val sinC = FloatArray(dirsC) { i -> sin(2.0 * PI * i / dirsC).toFloat() }
+
+    fun coarseScore(cx: Float, cy: Float, tireR: Float): Float {
+        val rRub = tireR * 0.88f
+        val rIn = tireR * 0.52f
+        var dark = 0f
+        var sumIn = 0f
+        var sumInSq = 0f
+        for (i in 0 until dirsC) {
+            val rx = (cx + cosC[i] * rRub).roundToInt()
+            val ry = (cy + sinC[i] * rRub).roundToInt()
+            if (rx !in 0 until sw || ry !in 0 until sh) return -1e6f
+            val rIdx = ry * sw + rx
+            if (sAlpha[rIdx] < 210) return -1e6f
+            val lr = sLuma[rIdx]
+            dark += when {
+                lr < 55f -> 2.0f
+                lr < 85f -> 0.5f
+                else -> -3.0f
+            }
+            val ix = (cx + cosC[i] * rIn).roundToInt().coerceIn(0, sw - 1)
+            val iy = (cy + sinC[i] * rIn).roundToInt().coerceIn(0, sh - 1)
+            val li = sLuma[iy * sw + ix]
+            sumIn += li
+            sumInSq += li * li
+        }
+        val meanIn = sumIn / dirsC
+        val stdIn = sqrt(((sumInSq / dirsC) - meanIn * meanIn).coerceAtLeast(0f))
+        return dark * 3.0f + stdIn * 0.6f + (meanIn - 30f).coerceAtLeast(0f) * 0.15f
+    }
+
+    fun locateCoarse(xMinFrac: Float, xMaxFrac: Float): Triple<Float, Float, Float> {
+        val x0 = (sw * xMinFrac).roundToInt().coerceAtLeast(4)
+        val x1 = (sw * xMaxFrac).roundToInt().coerceAtMost(sw - 5)
+        val y0 = (sh * 0.56f).roundToInt().coerceAtLeast(4)
+        val y1 = (sh * 0.82f).roundToInt().coerceAtMost(sh - 5)
+        val rMin = (sh * 0.17f).coerceAtLeast(6f)
+        val rMax = (sh * 0.27f).coerceAtLeast(rMin + 2f)
+
+        var bestS = -1e9f
+        var bestCx = sw * (xMinFrac + xMaxFrac) * 0.5f
+        var bestCy = sh * 0.72f
+        var bestR = sh * 0.21f
+
+        var r = rMin
+        while (r <= rMax + 0.05f) {
+            for (cy in y0..y1 step 2) {
+                for (cx in x0..x1 step 2) {
+                    val s = coarseScore(cx.toFloat(), cy.toFloat(), r)
+                    if (s > bestS) {
+                        bestS = s
+                        bestCx = cx.toFloat()
+                        bestCy = cy.toFloat()
+                        bestR = r
+                    }
+                }
+            }
+            r += 1.5f
+        }
+        return Triple(bestCx / scale, bestCy / scale, bestR / scale)
+    }
+
+    // --- Stage 2: Full-res inward radial rim-lip detection + RANSAC + Kasa circle fit ---
+    val nRays = 96
+    val cosR = DoubleArray(nRays) { i -> cos(2.0 * PI * i / nRays) }
+    val sinR = DoubleArray(nRays) { i -> sin(2.0 * PI * i / nRays) }
+
+    fun refineFullRes(initCx: Float, initCy: Float, initTireR: Float): NormalizedWheel {
+        var cxEst = initCx.toDouble()
+        var cyEst = initCy.toDouble()
+        val tireR = initTireR.toDouble()
+
+        var bestCx = cxEst
+        var bestCy = cyEst
+        var bestRimR = tireR * 0.72
+
+        for (it in 0 until 2) {
+            val ptsX = DoubleArray(nRays)
+            val ptsY = DoubleArray(nRays)
+            var nPts = 0
+
+            val rStart = (tireR * (if (it == 0) 0.94 else 0.90)).roundToInt()
+            val rEnd = (tireR * 0.50).roundToInt()
+
+            for (i in 0 until nRays) {
+                val c = cosR[i]
+                val s = sinR[i]
+                var darkRun = 0
+                for (rr in rStart downTo rEnd) {
+                    val px = (cxEst + c * rr).roundToInt()
+                    val py = (cyEst + s * rr).roundToInt()
+                    if (px < 2 || px >= w - 2 || py < 2 || py >= h - 2) break
+                    val idx = py * w + px
+                    if (fullAlpha[idx] < 210) {
+                        darkRun = 0
+                        continue
+                    }
+                    val lCur = fullLuma[idx]
+                    if (lCur < 62f) {
+                        darkRun++
+                    } else if (darkRun >= 4) {
+                        val ox = (cxEst + c * (rr + 3)).roundToInt()
+                        val oy = (cyEst + s * (rr + 3)).roundToInt()
+                        if (ox in 0 until w && oy in 0 until h && (lCur - fullLuma[oy * w + ox]) > 22f) {
+                            ptsX[nPts] = cxEst + c * rr
+                            ptsY[nPts] = cyEst + s * rr
+                            nPts++
+                            break
+                        } else {
+                            darkRun = 0
+                        }
+                    } else {
+                        darkRun = 0
+                    }
+                }
+            }
+
+            if (nPts < 12) break
+
+            val rng = Random(42 + it)
+            val rLo = tireR * 0.56
+            val rHi = tireR * 0.86
+            val inlierTol = max(1.5, tireR * 0.018)
+
+            var bestCount = 0
+            var bestMeanErr = 1e9
+            var bestInliers: BooleanArray? = null
+
+            for (trial in 0 until 400) {
+                val i1 = rng.nextInt(nPts)
+                var i2 = rng.nextInt(nPts - 1)
+                if (i2 >= i1) i2++
+                var i3 = rng.nextInt(nPts - 2)
+                val lo = min(i1, i2)
+                val hi = max(i1, i2)
+                if (i3 >= lo) i3++
+                if (i3 >= hi) i3++
+
+                val x1 = ptsX[i1]; val y1 = ptsY[i1]
+                val x2 = ptsX[i2]; val y2 = ptsY[i2]
+                val x3 = ptsX[i3]; val y3 = ptsY[i3]
+                val d = 2.0 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
+                if (abs(d) < 1e-6) continue
+                val u1 = x1 * x1 + y1 * y1
+                val u2 = x2 * x2 + y2 * y2
+                val u3 = x3 * x3 + y3 * y3
+                val ccx = (u1 * (y2 - y3) + u2 * (y3 - y1) + u3 * (y1 - y2)) / d
+                val ccy = (u1 * (x3 - x2) + u2 * (x1 - x3) + u3 * (x2 - x1)) / d
+                val cr = hypot(ccx - x1, ccy - y1)
+                if (cr !in rLo..rHi) continue
+                if (hypot(ccx - cxEst, ccy - cyEst) > tireR * 0.25) continue
+
+                var cnt = 0
+                var errSum = 0.0
+                for (k in 0 until nPts) {
+                    val err = abs(hypot(ptsX[k] - ccx, ptsY[k] - ccy) - cr)
+                    if (err <= inlierTol) {
+                        cnt++
+                        errSum += err
+                    }
+                }
+                val meanErr = if (cnt > 0) errSum / cnt else 1e9
+                if (cnt > bestCount || (cnt == bestCount && meanErr < bestMeanErr)) {
+                    bestCount = cnt
+                    bestMeanErr = meanErr
+                    val mask = BooleanArray(nPts) { k ->
+                        abs(hypot(ptsX[k] - ccx, ptsY[k] - ccy) - cr) <= inlierTol
+                    }
+                    bestInliers = mask
+                }
+            }
+
+            val inliers = bestInliers
+            if (inliers != null && bestCount >= 10) {
+                val fitted = fitCircleKasa(ptsX, ptsY, nPts, inliers)
+                if (fitted != null) {
+                    cxEst = fitted.first
+                    cyEst = fitted.second
+                    bestCx = fitted.first
+                    bestCy = fitted.second
+                    bestRimR = fitted.third
+                }
+            }
+        }
+
+        // +1.5px includes the outer machined edge of the rim lip cleanly inside the clip.
+        return NormalizedWheel(
+            cxFraction = (bestCx / w.toDouble()).toFloat(),
+            cyFraction = (bestCy / h.toDouble()).toFloat(),
+            radiusHeightFraction = ((bestRimR + 1.5) / h.toDouble()).toFloat(),
+        )
+    }
+
+    val (lcx, lcy, lr) = locateCoarse(0.10f, 0.34f)
+    val (rcx, rcy, rr) = locateCoarse(0.66f, 0.90f)
+    return listOf(refineFullRes(lcx, lcy, lr), refineFullRes(rcx, rcy, rr))
+}
+
+/** Algebraic Kasa least-squares circle fit on inlier points using a 3x3 normal-equation solve. */
+private fun fitCircleKasa(
+    ptsX: DoubleArray,
+    ptsY: DoubleArray,
+    nPts: Int,
+    inliers: BooleanArray,
+): Triple<Double, Double, Double>? {
+    // Solve [2x, 2y, 1] * [cx, cy, c]^T = x^2 + y^2 via normal equations A^T A u = A^T b.
+    var s00 = 0.0; var s01 = 0.0; var s02 = 0.0
+    var s11 = 0.0; var s12 = 0.0; var s22 = 0.0
+    var b0 = 0.0; var b1 = 0.0; var b2 = 0.0
+
+    for (k in 0 until nPts) {
+        if (!inliers[k]) continue
+        val a0 = 2.0 * ptsX[k]
+        val a1 = 2.0 * ptsY[k]
+        val rhs = ptsX[k] * ptsX[k] + ptsY[k] * ptsY[k]
+        s00 += a0 * a0; s01 += a0 * a1; s02 += a0
+        s11 += a1 * a1; s12 += a1; s22 += 1.0
+        b0 += a0 * rhs; b1 += a1 * rhs; b2 += rhs
+    }
+
+    val det = s00 * (s11 * s22 - s12 * s12) -
+        s01 * (s01 * s22 - s12 * s02) +
+        s02 * (s01 * s12 - s11 * s02)
+    if (abs(det) < 1e-9) return null
+
+    val cx = (b0 * (s11 * s22 - s12 * s12) -
+        s01 * (b1 * s22 - s12 * b2) +
+        s02 * (b1 * s12 - s11 * b2)) / det
+    val cy = (s00 * (b1 * s22 - s12 * b2) -
+        b0 * (s01 * s22 - s12 * s02) +
+        s02 * (s01 * b2 - b1 * s02)) / det
+    val c = (s00 * (s11 * b2 - b1 * s12) -
+        s01 * (s01 * b2 - b1 * s02) +
+        b0 * (s01 * s12 - s11 * s02)) / det
+
+    val rSq = c + cx * cx + cy * cy
+    if (rSq <= 1.0) return null
+    return Triple(cx, cy, sqrt(rSq))
+}
+
+private fun defaultWheels(): List<NormalizedWheel> = listOf(
+    NormalizedWheel(cxFraction = 0.225f, cyFraction = 0.74f, radiusHeightFraction = 0.135f),
+    NormalizedWheel(cxFraction = 0.775f, cyFraction = 0.74f, radiusHeightFraction = 0.135f),
+)

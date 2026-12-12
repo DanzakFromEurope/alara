@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches core/ui LightBackground, so the edge-to-edge status bar strip blends in. -->
+    <color name="window_background">#FFF5F7F3</color>
+</resources>

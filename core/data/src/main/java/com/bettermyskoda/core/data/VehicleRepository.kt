@@ -1,0 +1,401 @@
+package com.bettermyskoda.core.data
+
+import com.bettermyskoda.core.common.AppDispatchers
+import com.bettermyskoda.core.common.parseEpochMs
+import com.bettermyskoda.core.model.Account
+import com.bettermyskoda.core.model.ApiException
+import com.bettermyskoda.core.model.CachedVehicle
+import com.bettermyskoda.core.model.CommandOutcome
+import com.bettermyskoda.core.model.ProblemTypes
+import com.bettermyskoda.core.model.RateLimitInfo
+import com.bettermyskoda.core.model.ThemeMode
+import com.bettermyskoda.core.model.VehicleCommand
+import com.bettermyskoda.core.model.VehicleError
+import com.bettermyskoda.core.model.VehicleInfo
+import com.bettermyskoda.core.model.VehicleLoadResult
+import com.bettermyskoda.core.model.VehicleSpec
+import com.bettermyskoda.core.model.VehicleState
+import com.bettermyskoda.core.model.VinValidator
+import com.bettermyskoda.core.network.ApiErrors
+import com.bettermyskoda.core.network.SkodaApi
+import com.bettermyskoda.core.network.SkodaApiFactory
+import com.bettermyskoda.core.network.dto.ChargingCurrentRequest
+import com.bettermyskoda.core.network.dto.ChargingLimitRequest
+import com.bettermyskoda.core.network.dto.ChargingProfileSettingsDto
+import com.bettermyskoda.core.network.dto.ChargeModeRequest
+import com.bettermyskoda.core.network.dto.StartAirConditioningRequest
+import com.bettermyskoda.core.network.dto.StartAuxiliaryHeatingRequest
+import com.bettermyskoda.core.network.dto.TargetTemperatureRequest
+import com.bettermyskoda.core.storage.AccountStore
+import com.bettermyskoda.core.storage.SecureKeyStore
+import com.bettermyskoda.core.storage.SettingsStore
+import com.bettermyskoda.core.storage.VehicleCacheStore
+import com.bettermyskoda.core.storage.VehicleHistoryStore
+import com.bettermyskoda.core.storage.VehicleSpecStore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import okhttp3.Headers
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+
+/**
+ * Single entry point for accounts and vehicle data. Holds one [SkodaApi] per account
+ * (the API key is per-account), so multi-account support is just a map of accounts.
+ *
+ * Rate limiting: the limit is per API key, and a key covers exactly one VIN, so the
+ * bucket is per car. Its value may change without notice, so the `RateLimit-Limit`
+ * header is authoritative. Every response's `RateLimit-*` headers (including 429s)
+ * are recorded on the account ([Account.quota]); [refreshVehicle] refuses to call the
+ * API while the key's quota is exhausted and returns the cached state instead.
+ */
+class VehicleRepository(
+    private val accountStore: AccountStore,
+    private val keyStore: SecureKeyStore,
+    private val cacheStore: VehicleCacheStore,
+    private val settingsStore: SettingsStore,
+    private val apiFactory: SkodaApiFactory,
+    private val historyStore: VehicleHistoryStore,
+    private val specStore: VehicleSpecStore,
+    private val weatherClient: WeatherClient,
+    private val dispatchers: AppDispatchers,
+) {
+
+    val accounts: Flow<List<Account>> = accountStore.accounts
+
+    /** Current API base URL (real API by default; mock server override for development). */
+    val apiBaseUrl: Flow<String> = settingsStore.apiBaseUrl
+
+    /** Locally recorded odometer/fuel/SoC snapshots for one VIN (driving data). */
+    fun historyFor(vin: String): Flow<List<com.bettermyskoda.core.model.VehicleSnapshot>> =
+        historyStore.forVin(vin)
+
+    /** Outside temperature at the given coordinates (Open-Meteo, no API key). */
+    suspend fun outsideTemperatureCelsius(latitude: Double, longitude: Double): Double? =
+        weatherClient.currentTemperatureCelsius(latitude, longitude)
+
+    /** Owner-entered details the API does not provide (trim, engine, tank size, …). */
+    fun specFor(vin: String): Flow<VehicleSpec> = specStore.forVin(vin)
+
+    suspend fun updateSpec(vin: String, spec: VehicleSpec) = specStore.update(vin, spec)
+
+    /** VIN of the last vehicle screen opened — drives the "Car" tab. */
+    val lastVehicleVin: Flow<String?> = settingsStore.lastVehicleVin
+
+    suspend fun setLastVehicleVin(vin: String) = withContext(dispatchers.io) {
+        settingsStore.setLastVehicleVin(vin)
+    }
+
+    /** Light/dark/system appearance choice. */
+    val themeMode: Flow<ThemeMode> = settingsStore.themeMode
+
+    suspend fun setThemeMode(mode: ThemeMode) = withContext(dispatchers.io) {
+        settingsStore.setThemeMode(mode)
+    }
+
+    /**
+     * Overrides the API base URL (mock server during development). Stored quotas belong
+     * to the previous endpoint, so they are cleared when the URL actually changes.
+     */
+    suspend fun setApiBaseUrl(url: String) = withContext(dispatchers.io) {
+        val before = settingsStore.apiBaseUrl.first()
+        settingsStore.setApiBaseUrl(url)
+        if (before != settingsStore.apiBaseUrl.first()) {
+            accountStore.clearQuotas()
+        }
+    }
+
+    /** Last-known state + quota per VIN (offline-first source of truth for the UI). */
+    val vehicleCache: Flow<Map<String, CachedVehicle>> = cacheStore.cache
+
+    fun cachedVehicle(vin: String): Flow<CachedVehicle?> =
+        cacheStore.cache.map { it[vin] }
+
+    /** The account (API key) that covers [vin], including its live quota. */
+    fun accountFor(vin: String): Flow<Account?> =
+        accounts.map { list -> list.find { vin in it.vehicleVins } }
+
+    private val apiByAccount = ConcurrentHashMap<String, SkodaApi>()
+
+    private suspend fun apiFor(accountId: String, apiKey: String): SkodaApi {
+        val baseUrl = settingsStore.apiBaseUrl.first()
+        return apiByAccount.getOrPut("$accountId|$baseUrl") { apiFactory.create(apiKey, baseUrl) }
+    }
+
+    /**
+     * Checks a candidate API key + VIN pair without persisting anything.
+     * Returns the vehicle info plus the key expiry reported by the API.
+     */
+    suspend fun verifyVehicle(apiKey: String, rawVin: String): VerificationResult =
+        withContext(dispatchers.io) {
+            val vin = VinValidator.normalize(rawVin)
+            val api = apiFactory.create(apiKey.trim(), settingsStore.apiBaseUrl.first())
+            val response = ApiErrors.call { api.getVehicle(vin, "info") }
+            val vehicle = response.body()?.vehicle
+                ?: throw ApiException(response.code(), null, "Vehicle data missing in response")
+            VerificationResult(
+                info = VehicleInfo(
+                    vin = vehicle.vin ?: vin,
+                    name = vehicle.name,
+                    licensePlate = vehicle.licensePlate,
+                    renderUrl = vehicle.renderUrl,
+                    accountId = "",
+                    fetchedAtEpochMs = System.currentTimeMillis(),
+                ),
+                keyExpiresAtEpochMs = response.headers()[HEADER_KEY_EXPIRES]?.let { parseEpochMs(it) },
+            )
+        }
+
+    /**
+     * Fetches the full vehicle state (all `include` parts), records the rate-limit quota
+     * and caches the result. Throws [ApiException] on API errors.
+     */
+    suspend fun fetchVehicle(account: Account, rawVin: String): VehicleState =
+        withContext(dispatchers.io) {
+            val apiKey = keyStore.getApiKey(account.id)
+                ?: throw ApiException(401, ProblemTypes.API_KEY_EXPIRED, "No API key stored for this account")
+            val vin = VinValidator.normalize(rawVin)
+            val response = ApiErrors.call { apiFor(account.id, apiKey).getVehicle(vin, null) }
+            parseQuota(response.headers())?.let { accountStore.setQuota(account.id, it) }
+            response.headers()[HEADER_KEY_EXPIRES]
+                ?.let { parseEpochMs(it) }
+                ?.let { accountStore.setKeyExpiry(account.id, it) }
+            val body = response.body()
+            val vehicle = body?.vehicle
+                ?: throw ApiException(response.code(), null, "Vehicle data missing in response")
+            val state = VehicleMapper.toDomain(vehicle, vin, System.currentTimeMillis())
+                .copy(apiErrors = body.errors.orEmpty().mapNotNull { e -> e.type?.let { VehicleError(it, e.description) } })
+            cacheStore.put(CachedVehicle(state))
+            state
+        }
+
+    /**
+     * Quota-aware refresh of one vehicle: fresh state when allowed, otherwise the
+     * cached state with the reason.
+     */
+    suspend fun refreshVehicle(account: Account, rawVin: String): RefreshOutcome =
+        withContext(dispatchers.io) {
+            val vin = VinValidator.normalize(rawVin)
+            val cached = cacheStore.cache.first()[vin]
+            // Quota is per API key (account) — and a key covers exactly one VIN.
+            val quota = accounts.first().find { it.id == account.id }?.quota
+            if (quota != null && quota.remaining <= 0 && System.currentTimeMillis() < quota.resetAtEpochMs) {
+                return@withContext RefreshOutcome.RateLimited(vin, quota, cached)
+            }
+            try {
+                val state = fetchVehicle(account, vin)
+                // No API endpoint for trips/statistics — record a local snapshot so the
+                // "driving data" view can compute per-day distances.
+                historyStore.record(vin, state)
+                RefreshOutcome.Fresh(CachedVehicle(state))
+            } catch (e: ApiException) {
+                // A 429 carries the exhausted quota in its headers — record it so we
+                // stop calling this key until the reset.
+                e.rateLimit?.let { accountStore.setQuota(account.id, it) }
+                if (e.hasProblemType(ProblemTypes.RATE_LIMIT_EXCEEDED)) {
+                    RefreshOutcome.RateLimited(vin, e.rateLimit ?: quota, cacheStore.cache.first()[vin])
+                } else {
+                    RefreshOutcome.Error(vin, e, cacheStore.cache.first()[vin])
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                RefreshOutcome.Error(
+                    vin,
+                    ApiException(-1, null, e.message ?: "Network error"),
+                    cacheStore.cache.first()[vin],
+                )
+            }
+        }
+
+    /** Refreshes every VIN of every account, quota-aware. Never throws; per-vehicle outcome. */
+    suspend fun refreshAll(): List<VehicleLoadResult> = coroutineScope {
+        val accounts = accounts.first()
+        accounts.flatMap { account ->
+            account.vehicleVins.map { vin ->
+                async(dispatchers.io) {
+                    when (val outcome = refreshVehicle(account, vin)) {
+                        is RefreshOutcome.Fresh ->
+                            VehicleLoadResult.Success(outcome.cached.state.vin, account.id, outcome.cached.state.toInfo(account.id))
+                        is RefreshOutcome.RateLimited ->
+                            VehicleLoadResult.RateLimited(
+                                VinValidator.normalize(vin),
+                                account.id,
+                                outcome.quota,
+                                outcome.cached?.state?.toInfo(account.id),
+                            )
+                        is RefreshOutcome.Error ->
+                            VehicleLoadResult.Failure(VinValidator.normalize(vin), account.id, outcome.error)
+                    }
+                }
+            }
+        }
+    }.awaitAll()
+
+    /**
+     * Sends a remote command to one vehicle (202 = accepted, applied asynchronously by
+     * the car). Records the `RateLimit-*` headers of the command response into the
+     * cache, since commands count against the per-VIN quota too. Never throws;
+     * API errors come back as [CommandOutcome.Rejected].
+     */
+    suspend fun sendCommand(account: Account, rawVin: String, command: VehicleCommand): CommandOutcome =
+        withContext(dispatchers.io) {
+            val apiKey = keyStore.getApiKey(account.id)
+                ?: return@withContext CommandOutcome.Rejected(
+                    ApiException(401, ProblemTypes.API_KEY_EXPIRED, "No API key stored for this account")
+                )
+            val vin = VinValidator.normalize(rawVin)
+            val api = apiFor(account.id, apiKey)
+            try {
+                val response = when (command) {
+                    is VehicleCommand.StartCharging ->
+                        ApiErrors.call { api.startCharging(vin) }
+                    is VehicleCommand.StopCharging ->
+                        ApiErrors.call { api.stopCharging(vin) }
+                    is VehicleCommand.SetChargingCurrent ->
+                        ApiErrors.call {
+                            api.setChargingCurrent(
+                                vin,
+                                ChargingCurrentRequest(
+                                    chargingCurrent = command.chargingCurrent,
+                                    maxChargingCurrentAmpere = command.maxChargingCurrentAmpere,
+                                ),
+                            )
+                        }
+                    is VehicleCommand.SetChargingLimit ->
+                        ApiErrors.call { api.setChargingLimit(vin, ChargingLimitRequest(command.targetSocInPercent)) }
+                    is VehicleCommand.SetChargeMode ->
+                        ApiErrors.call { api.setChargeMode(vin, ChargeModeRequest(command.chargeMode)) }
+                    is VehicleCommand.SetChargingProfileTargetSoc -> {
+                        // PUT replaces the whole profile: read it back first and only change the target SoC.
+                        val current = ApiErrors.call { api.getVehicle(vin, "chargingProfiles") }.body()?.vehicle
+                        val profile = current?.chargingProfiles?.profiles.orEmpty()
+                            .find { it.id?.toLong() == command.profileId }
+                            ?: throw ApiException(404, null, "Charging profile ${command.profileId} not found")
+                        ApiErrors.call {
+                            api.updateChargingProfile(
+                                vin,
+                                command.profileId,
+                                profile.copy(
+                                    settings = (profile.settings ?: ChargingProfileSettingsDto(
+                                        maxChargingCurrent = null,
+                                        minBatteryStateOfCharge = null,
+                                        targetStateOfChargeInPercent = null,
+                                        autoUnlockPlugWhenCharged = null,
+                                    )).copy(
+                                        targetStateOfChargeInPercent = command.targetSocInPercent,
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                    is VehicleCommand.StartAirConditioning ->
+                        ApiErrors.call {
+                            api.startAirConditioning(
+                                vin,
+                                StartAirConditioningRequest(
+                                    targetTemperature = TargetTemperatureRequest(command.targetTemperatureCelsius),
+                                    airConditioningWithoutExternalPower = command.withoutExternalPower,
+                                ),
+                            )
+                        }
+                    is VehicleCommand.StopAirConditioning ->
+                        ApiErrors.call { api.stopAirConditioning(vin) }
+                    is VehicleCommand.StartAuxiliaryHeating ->
+                        ApiErrors.call {
+                            api.startAuxiliaryHeating(
+                                vin,
+                                StartAuxiliaryHeatingRequest(
+                                    targetTemperature = command.targetTemperatureCelsius?.let { TargetTemperatureRequest(it) },
+                                    spin = command.spin,
+                                    durationInSeconds = command.durationInSeconds,
+                                    startMode = command.startMode,
+                                ),
+                            )
+                        }
+                    is VehicleCommand.StopAuxiliaryHeating ->
+                        ApiErrors.call { api.stopAuxiliaryHeating(vin) }
+                    is VehicleCommand.StartActiveVentilation ->
+                        ApiErrors.call { api.startActiveVentilation(vin) }
+                    is VehicleCommand.StopActiveVentilation ->
+                        ApiErrors.call { api.stopActiveVentilation(vin) }
+                }
+                parseQuota(response.headers())?.let { accountStore.setQuota(account.id, it) }
+                response.headers()[HEADER_KEY_EXPIRES]
+                    ?.let { parseEpochMs(it) }
+                    ?.let { accountStore.setKeyExpiry(account.id, it) }
+                CommandOutcome.Accepted
+            } catch (e: ApiException) {
+                e.rateLimit?.let { accountStore.setQuota(account.id, it) }
+                CommandOutcome.Rejected(e)
+            }
+        }
+
+    private fun parseQuota(headers: Headers): RateLimitInfo? {
+        val limit = headers["RateLimit-Limit"]?.toIntOrNull() ?: return null
+        val remaining = headers["RateLimit-Remaining"]?.toIntOrNull() ?: return null
+        val resetSeconds = headers["RateLimit-Reset"]?.toLongOrNull() ?: return null
+        return RateLimitInfo(limit, remaining, System.currentTimeMillis() + resetSeconds * 1000)
+    }
+
+    suspend fun addAccount(
+        label: String,
+        apiKey: String,
+        vins: List<String>,
+        keyExpiresAtEpochMs: Long? = null,
+    ): Account = withContext(dispatchers.io) {
+        val account = Account(
+            id = UUID.randomUUID().toString(),
+            label = label.ifBlank { "Skoda car" },
+            vehicleVins = vins.map { VinValidator.normalize(it) }.distinct(),
+            createdAtEpochMs = System.currentTimeMillis(),
+            keyExpiresAtEpochMs = keyExpiresAtEpochMs,
+        )
+        keyStore.saveApiKey(account.id, apiKey.trim())
+        accountStore.addAccount(account)
+        apiByAccount["${account.id}|${settingsStore.apiBaseUrl.first()}"] =
+            apiFactory.create(apiKey.trim(), settingsStore.apiBaseUrl.first())
+        account
+    }
+
+    suspend fun renameAccount(accountId: String, label: String) = withContext(dispatchers.io) {
+        accountStore.setLabel(accountId, label.trim().ifBlank { "Skoda car" })
+    }
+
+    suspend fun removeAccount(accountId: String) = withContext(dispatchers.io) {
+        val vins = accountStore.accounts.first().find { it.id == accountId }?.vehicleVins.orEmpty()
+        keyStore.deleteApiKey(accountId)
+        accountStore.removeAccount(accountId)
+        apiByAccount.keys.removeIf { it.startsWith("$accountId|") }
+        vins.forEach { cacheStore.remove(it) }
+    }
+
+    sealed interface RefreshOutcome {
+        data class Fresh(val cached: CachedVehicle) : RefreshOutcome
+        data class RateLimited(val vin: String, val quota: RateLimitInfo?, val cached: CachedVehicle?) : RefreshOutcome
+        data class Error(val vin: String, val error: ApiException, val cached: CachedVehicle?) : RefreshOutcome
+    }
+
+    data class VerificationResult(
+        val info: VehicleInfo,
+        val keyExpiresAtEpochMs: Long?,
+    )
+
+    private companion object {
+        const val HEADER_KEY_EXPIRES = "X-API-Key-Expires-At"
+    }
+}
+
+private fun VehicleState.toInfo(accountId: String) = VehicleInfo(
+    vin = vin,
+    name = name,
+    licensePlate = licensePlate,
+    renderUrl = renderUrl,
+    accountId = accountId,
+    fetchedAtEpochMs = fetchedAtEpochMs,
+)

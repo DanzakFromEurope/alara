@@ -1,0 +1,118 @@
+package com.bettermyskoda.core.storage
+
+import android.content.Context
+import com.bettermyskoda.core.common.AppDispatchers
+import com.bettermyskoda.core.model.VehicleSnapshot
+import com.bettermyskoda.core.model.VehicleState
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Local odometer/fuel/SoC history per VIN. The public API has no trip or statistics
+ * endpoints, so "driving data" is rebuilt from the snapshots we record on every
+ * successful fetch (no extra API calls). History starts when the car is first seen.
+ */
+class VehicleHistoryStore(
+    context: Context,
+    private val dispatchers: AppDispatchers,
+) {
+
+    private val gson = Gson()
+    private val file = File(context.filesDir, "vehicle_history.json")
+    private val bareMapType = object : TypeToken<Map<String, List<VehicleSnapshot>>>() {}.type
+    private val ioScope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    @Volatile private var loaded = false
+
+    private val _history = MutableStateFlow<Map<String, List<VehicleSnapshot>>>(emptyMap())
+    val history: StateFlow<Map<String, List<VehicleSnapshot>>> = _history.asStateFlow()
+
+    init {
+        ioScope.launch { ensureLoaded() }
+    }
+
+    fun forVin(vin: String): Flow<List<VehicleSnapshot>> =
+        history.map { it[vin].orEmpty() }
+
+    /** Appends a snapshot; skips writes when nothing changed within [minIntervalMs]. */
+    suspend fun record(vin: String, state: VehicleState, nowMs: Long = System.currentTimeMillis()) =
+        withContext(dispatchers.io) {
+            ensureLoaded()
+            val engine = state.fuelStatus?.primaryEngine ?: state.fuelStatus?.secondaryEngine
+            val mileage = state.odometer?.mileageInKm
+            val snapshot = VehicleSnapshot(
+                ts = nowMs,
+                mileageKm = mileage,
+                fuelPercent = engine?.fuelLevelInPercent,
+                socPercent = engine?.stateOfChargeInPercent,
+                rangeKm = state.fuelStatus?.totalRangeInKm,
+            )
+            synchronized(this@VehicleHistoryStore) {
+                val all = _history.value.toMutableMap()
+                val list = (all[vin] ?: emptyList()).toMutableList()
+                val last = list.lastOrNull()
+                val unchanged = last != null &&
+                    last.mileageKm == snapshot.mileageKm &&
+                    last.fuelPercent == snapshot.fuelPercent &&
+                    last.socPercent == snapshot.socPercent &&
+                    nowMs - last.ts < minIntervalMs
+                if (unchanged) return@withContext
+                list += snapshot
+                while (list.size > MAX_ENTRIES_PER_VIN) list.removeAt(0)
+                all[vin] = list
+                _history.value = all
+                writeAtomically(gson.toJson(HistoryJson(all)))
+            }
+        }
+
+    private fun ensureLoaded() {
+        if (loaded) return
+        synchronized(this) {
+            if (loaded) return
+            _history.value = load()
+            loaded = true
+        }
+    }
+
+    private fun writeAtomically(content: String) {
+        runCatching {
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(content)
+            if (!tmp.renameTo(file)) {
+                file.writeText(content)
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun load(): Map<String, List<VehicleSnapshot>> =
+        runCatching {
+            if (!file.exists()) return emptyMap()
+            val text = file.readText()
+            val wrapped = gson.fromJson(text, HistoryJson::class.java)?.vehicles
+            if (wrapped != null) {
+                return wrapped.filterValues { it != null }.mapValues { it.value!! }
+            }
+            // Files written by older builds stored the bare VIN -> snapshots map.
+            gson.fromJson<Map<String, List<VehicleSnapshot>>>(text, bareMapType)
+                ?.filterValues { it != null }
+                ?.mapValues { it.value!! }
+                ?: emptyMap()
+        }.getOrDefault(emptyMap())
+
+    data class HistoryJson(val vehicles: Map<String, List<VehicleSnapshot>?>?)
+
+    private companion object {
+        const val MAX_ENTRIES_PER_VIN = 4000
+        const val minIntervalMs = 30 * 60 * 1000L
+    }
+}

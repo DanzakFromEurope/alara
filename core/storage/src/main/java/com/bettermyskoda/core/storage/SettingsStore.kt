@@ -1,0 +1,81 @@
+package com.bettermyskoda.core.storage
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.bettermyskoda.core.common.AppDispatchers
+import com.bettermyskoda.core.model.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+/**
+ * User/developer settings in DataStore. [apiBaseUrl] overrides the API endpoint —
+ * point it at the local mock (tools/mock-api) during development, e.g.
+ * `http://10.0.2.2:8080/` from the Android emulator.
+ */
+class SettingsStore(
+    private val context: Context,
+    private val dispatchers: AppDispatchers,
+) {
+
+    private val prefsFlow: Flow<Preferences> = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+
+    val apiBaseUrl: Flow<String> = prefsFlow
+        .map { prefs -> prefs[API_BASE_URL_KEY]?.takeIf { it.isNotBlank() } ?: DEFAULT_API_BASE_URL }
+        .flowOn(dispatchers.io)
+
+    suspend fun setApiBaseUrl(url: String) = withContext(dispatchers.io) {
+        val trimmed = url.trim()
+        val normalized = if (trimmed.isBlank() || (!trimmed.startsWith("https://") && !trimmed.startsWith("http://"))) {
+            DEFAULT_API_BASE_URL
+        } else {
+            trimmed.trimEnd('/') + "/"
+        }
+        context.dataStore.edit { prefs ->
+            if (normalized == DEFAULT_API_BASE_URL) {
+                prefs.remove(API_BASE_URL_KEY)
+            } else {
+                prefs[API_BASE_URL_KEY] = normalized
+            }
+        }
+    }
+
+    /** VIN of the last vehicle screen the user opened — drives the "Car" tab. */
+    val lastVehicleVin: Flow<String?> = prefsFlow
+        .map { prefs -> prefs[LAST_VEHICLE_VIN_KEY]?.takeIf { it.isNotBlank() } }
+        .flowOn(dispatchers.io)
+
+    suspend fun setLastVehicleVin(vin: String) = withContext(dispatchers.io) {
+        context.dataStore.edit { prefs -> prefs[LAST_VEHICLE_VIN_KEY] = vin }
+    }
+
+    /** Light/dark/system appearance choice; unknown or missing values fall back to System. */
+    val themeMode: Flow<ThemeMode> = prefsFlow
+        .map { prefs ->
+            prefs[THEME_MODE_KEY]
+                ?.let { stored -> ThemeMode.entries.firstOrNull { it.name == stored } }
+                ?: ThemeMode.System
+        }
+        .flowOn(dispatchers.io)
+
+    suspend fun setThemeMode(mode: ThemeMode) = withContext(dispatchers.io) {
+        context.dataStore.edit { prefs -> prefs[THEME_MODE_KEY] = mode.name }
+    }
+
+    companion object {
+        const val DEFAULT_API_BASE_URL = "https://public.api.connect.skoda-auto.cz/"
+        private val API_BASE_URL_KEY = stringPreferencesKey("api_base_url")
+        private val LAST_VEHICLE_VIN_KEY = stringPreferencesKey("last_vehicle_vin")
+        private val THEME_MODE_KEY = stringPreferencesKey("theme_mode")
+        private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+    }
+}

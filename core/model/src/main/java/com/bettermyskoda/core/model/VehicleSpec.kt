@@ -1,0 +1,27 @@
+package com.bettermyskoda.core.model
+
+/**
+ * Facts about the car that the public API does not expose (trim, engine code, colour,
+ * dimensions, tank size). They are typed in by the owner and stored locally per VIN.
+ * Every field is optional — an empty spec just means "not filled in yet".
+ */
+data class VehicleSpec(
+    val trim: String? = null,
+    val engine: String? = null,
+    val colour: String? = null,
+    val dimensions: String? = null,
+    /** Used for the local L/100 km estimate; no API exposes the tank size. */
+    val tankCapacityLitres: Double? = null,
+) {
+    val isEmpty: Boolean
+        get() = trim.isNullOrBlank() && engine.isNullOrBlank() && colour.isNullOrBlank() &&
+            dimensions.isNullOrBlank() && tankCapacityLitres == null
+
+    fun trimmed(): VehicleSpec = VehicleSpec(
+        trim = trim?.trim()?.takeIf { it.isNotEmpty() },
+        engine = engine?.trim()?.takeIf { it.isNotEmpty() },
+        colour = colour?.trim()?.takeIf { it.isNotEmpty() },
+        dimensions = dimensions?.trim()?.takeIf { it.isNotEmpty() },
+        tankCapacityLitres = tankCapacityLitres?.takeIf { it > 0 },
+    )
+}

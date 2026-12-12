@@ -1,0 +1,317 @@
+package com.bettermyskoda.app.navigation
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Garage
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.bettermyskoda.app.AppContainer
+import com.bettermyskoda.feature.garage.GarageScreen
+import com.bettermyskoda.feature.garage.GarageViewModelFactory
+import com.bettermyskoda.feature.onboarding.OnboardingScreen
+import com.bettermyskoda.feature.onboarding.OnboardingViewModelFactory
+import com.bettermyskoda.feature.vehicle.VehicleScreen
+import com.bettermyskoda.feature.vehicle.VehicleViewModelFactory
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+private const val ROUTE_GARAGE = "garage"
+private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_MAP = "map"
+private const val ROUTE_METRICS = "metrics"
+private const val ROUTE_ONBOARDING = "onboarding"
+private const val ROUTE_VEHICLE = "vehicle/{vin}?fromSwipe={fromSwipe}"
+
+@Composable
+fun BetterMyskodaApp(container: AppContainer) {
+    val navController = rememberNavController()
+    val currentRoute by navController.currentBackStackEntryAsState()
+    val route = currentRoute?.destination?.route
+    val scope = rememberCoroutineScope()
+    var pendingTabRoute by remember { mutableStateOf<String?>(null) }
+    val accounts by container.vehicleRepository.accounts.collectAsState(initial = emptyList())
+    val allVins = remember(accounts) { accounts.flatMap { it.vehicleVins }.distinct() }
+
+    // Car is the main screen: start there when there is one, otherwise fall back to the
+    // garage. Resolved before the NavHost composes so the garage never loads (and fetches)
+    // just to be replaced.
+    var startDestination by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        if (startDestination != null) return@LaunchedEffect
+        val accounts = container.vehicleRepository.accounts.first()
+        val lastVin = container.vehicleRepository.lastVehicleVin.first()
+        startDestination = if (lastVin != null && accounts.any { lastVin in it.vehicleVins }) {
+            "vehicle/$lastVin"
+        } else {
+            ROUTE_GARAGE
+        }
+    }
+
+    /**
+     * Switches to a top-level tab with a fresh back stack. (The previous
+     * popUpTo(ROUTE_GARAGE)+saveState/restoreState idiom saved every popped stack under the
+     * Garage destination, so "restoring" Garage could land on a vehicle screen.)
+     */
+    fun performNavigateTab(tabRoute: String) {
+        navController.navigate(tabRoute) {
+            popUpTo(navController.graph.id) { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateTab(tabRoute: String) {
+        if (route?.startsWith("vehicle/") == true) {
+            // Let the car finish its drive-off animation before switching tabs.
+            pendingTabRoute = tabRoute
+            return
+        }
+        performNavigateTab(tabRoute)
+    }
+
+    /** Car tab: open the last viewed vehicle if it still belongs to an account, else Garage. */
+    fun openCar() {
+        scope.launch {
+            val accounts = container.vehicleRepository.accounts.first()
+            val vin = container.vehicleRepository.lastVehicleVin.first()
+            if (vin != null && accounts.any { vin in it.vehicleVins }) {
+                performNavigateTab("vehicle/$vin")
+            } else {
+                navigateTab(ROUTE_GARAGE)
+            }
+        }
+    }
+
+    val start = startDestination
+    if (start == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    Scaffold { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            NavHost(
+                navController = navController,
+                startDestination = start,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+            composable(ROUTE_GARAGE) {
+                GarageScreen(
+                    viewModel = viewModel(factory = GarageViewModelFactory(container.vehicleRepository)),
+                    imageLoader = container.imageLoader,
+                    onAddAccount = { navController.navigate(ROUTE_ONBOARDING) },
+                    onVehicleClick = { vin -> navController.navigate("vehicle/$vin") },
+                )
+            }
+            composable(ROUTE_SETTINGS) {
+                SettingsScreen(
+                    viewModel = viewModel(factory = SettingsViewModelFactory(container.vehicleRepository)),
+                    isDebug = container.isDebug,
+                )
+            }
+            composable(ROUTE_MAP) {
+                MapScreen(repository = container.vehicleRepository)
+            }
+            composable(ROUTE_METRICS) {
+                MetricsScreen(
+                    repository = container.vehicleRepository,
+                    imageLoader = container.imageLoader,
+                )
+            }
+            composable(ROUTE_ONBOARDING) {
+                OnboardingScreen(
+                    viewModel = viewModel(factory = OnboardingViewModelFactory(container.vehicleRepository)),
+                    onNavigateUp = { navController.popBackStack() },
+                    onDone = { navController.popBackStack() },
+                )
+            }
+            composable(
+                route = ROUTE_VEHICLE,
+                arguments = listOf(
+                    navArgument("vin") { type = NavType.StringType },
+                    navArgument("fromSwipe") {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    },
+                ),
+            ) { backStackEntry ->
+                val vin = backStackEntry.arguments?.getString("vin").orEmpty()
+                val fromSwipe = backStackEntry.arguments?.getBoolean("fromSwipe") ?: false
+                LaunchedEffect(vin) {
+                    if (vin.isNotBlank()) container.vehicleRepository.setLastVehicleVin(vin)
+                }
+                val currentIndex = allVins.indexOf(vin).coerceAtLeast(0)
+                VehicleScreen(
+                    vin = vin,
+                    imageLoader = container.imageLoader,
+                    viewModel = viewModel(
+                        factory = VehicleViewModelFactory(
+                            repository = container.vehicleRepository,
+                            vin = vin,
+                            refreshOnlyIfStale = fromSwipe,
+                        ),
+                    ),
+                    exitRequested = pendingTabRoute != null,
+                    onExitAnimationFinished = {
+                        val target = pendingTabRoute
+                        pendingTabRoute = null
+                        if (target != null) {
+                            performNavigateTab(target)
+                        }
+                    },
+                    carCount = allVins.size,
+                    currentCarIndex = currentIndex,
+                    onSwipeNextCar = if (allVins.size > 1) {
+                        {
+                            val nextVin = allVins[(currentIndex + 1) % allVins.size]
+                            performNavigateTab("vehicle/$nextVin?fromSwipe=true")
+                        }
+                    } else null,
+                    onSwipePreviousCar = if (allVins.size > 1) {
+                        {
+                            val prevVin = allVins[(currentIndex - 1 + allVins.size) % allVins.size]
+                            performNavigateTab("vehicle/$prevVin?fromSwipe=true")
+                        }
+                    } else null,
+                )
+            }
+        }
+
+        // Floating pill bar overlay (TikTok-style), hidden during onboarding.
+        if (route != ROUTE_ONBOARDING) Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(32.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    ),
+                    shadowElevation = 14.dp,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        FloatingTabItem(
+                            selected = route?.startsWith("vehicle/") == true,
+                            onClick = { openCar() },
+                            icon = Icons.Default.DirectionsCar,
+                            label = "Car",
+                        )
+                        FloatingTabItem(
+                            selected = route == ROUTE_MAP,
+                            onClick = { navigateTab(ROUTE_MAP) },
+                            icon = Icons.Default.Map,
+                            label = "Map",
+                        )
+                        FloatingTabItem(
+                            selected = route == ROUTE_METRICS,
+                            onClick = { navigateTab(ROUTE_METRICS) },
+                            icon = Icons.Default.BarChart,
+                            label = "Metrics",
+                        )
+                        FloatingTabItem(
+                            selected = route == ROUTE_GARAGE,
+                            onClick = { navigateTab(ROUTE_GARAGE) },
+                            icon = Icons.Default.Garage,
+                            label = "Garage",
+                        )
+                        FloatingTabItem(
+                            selected = route == ROUTE_SETTINGS,
+                            onClick = { navigateTab(ROUTE_SETTINGS) },
+                            icon = Icons.Default.Settings,
+                            label = "Settings",
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One pill-bar tab: selected icon sits on a filled rounded highlight, like the reference. */
+@Composable
+private fun FloatingTabItem(
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: ImageVector,
+    label: String,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.padding(horizontal = 4.dp),
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(20.dp),
+            color = if (selected) colorScheme.primaryContainer else Color.Transparent,
+            modifier = Modifier.size(width = 52.dp, height = 34.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    modifier = Modifier.size(24.dp),
+                    tint = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+        )
+    }
+}
