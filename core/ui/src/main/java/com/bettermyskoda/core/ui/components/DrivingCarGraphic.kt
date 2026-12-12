@@ -290,8 +290,9 @@ fun DrivingCarStage(
                 drawW = drawH * aspect
             }
 
-            // Resting X: only the front 2/3 of the car is visible; rear 1/3 stays off-screen right.
-            val restLeftX = stageWidthPx - drawW * (2f / 3f)
+            // Resting X: show ~2/3 of long estates (Octavia) while aligning shorter hatchbacks
+            // (Citigo) to the same ~14% left nose margin so there's no awkward empty space in front.
+            val restLeftX = (stageWidthPx - drawW * (2f / 3f)).coerceAtMost(stageWidthPx * 0.14f)
             val offRightX = stageWidthPx + drawW * 0.05f
             val offLeftX = -drawW * 1.05f
 

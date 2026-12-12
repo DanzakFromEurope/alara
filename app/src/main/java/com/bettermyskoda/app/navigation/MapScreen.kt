@@ -400,7 +400,7 @@ private fun OsmMap(
         update = { map ->
             val pin = markers[0] ?: Marker(map).apply {
                 icon = pinIcon
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                 setOnMarkerClickListener { _, _ -> true }
                 markers[0] = this
                 map.overlays.add(this)
@@ -424,10 +424,10 @@ private fun OsmMap(
                 rangeOverlays.forEach { map.overlays.remove(it) }
                 rangeOverlays.clear()
 
-                val outerStroke = if (darkTheme) android.graphics.Color.argb(220, 120, 250, 174) else android.graphics.Color.argb(220, 14, 58, 47)
-                val outerFill = if (darkTheme) android.graphics.Color.argb(36, 120, 250, 174) else android.graphics.Color.argb(38, 120, 250, 174)
-                val innerStroke = if (darkTheme) android.graphics.Color.argb(200, 120, 250, 174) else android.graphics.Color.argb(190, 14, 58, 47)
-                val innerFill = if (darkTheme) android.graphics.Color.argb(58, 120, 250, 174) else android.graphics.Color.argb(64, 120, 250, 174)
+                val outerStroke = if (darkTheme) android.graphics.Color.argb(230, 120, 250, 174) else android.graphics.Color.argb(230, 14, 58, 47)
+                val outerFill = if (darkTheme) android.graphics.Color.argb(68, 120, 250, 174) else android.graphics.Color.argb(72, 14, 58, 47)
+                val innerStroke = if (darkTheme) android.graphics.Color.argb(215, 120, 250, 174) else android.graphics.Color.argb(210, 14, 58, 47)
+                val innerFill = if (darkTheme) android.graphics.Color.argb(104, 120, 250, 174) else android.graphics.Color.argb(96, 14, 58, 47)
 
                 var fitPoints: List<GeoPoint>? = null
                 if (rangePolygons != null && rangePolygons.oneWay.size >= 3) {
