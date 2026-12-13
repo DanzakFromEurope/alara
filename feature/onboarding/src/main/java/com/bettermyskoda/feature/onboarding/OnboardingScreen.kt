@@ -80,9 +80,11 @@ fun OnboardingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                // Ahead of the scroll so the viewport shrinks with the keyboard and the
+                // focused field can be scrolled above it.
+                .imePadding()
                 .padding(16.dp)
-                .verticalScroll(rememberScrollState())
-                .imePadding(),
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
