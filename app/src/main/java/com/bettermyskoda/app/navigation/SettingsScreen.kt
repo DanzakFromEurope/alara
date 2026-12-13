@@ -1,6 +1,7 @@
 package com.bettermyskoda.app.navigation
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -45,6 +47,7 @@ import com.bettermyskoda.core.ui.components.CardNote
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.MicroLabel
 import com.bettermyskoda.core.ui.components.ScreenTitle
+import com.bettermyskoda.core.ui.components.ScrollToTopButton
 import com.bettermyskoda.feature.garage.DeveloperCard
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -55,54 +58,64 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = viewModel(),
     isDebug: Boolean = false,
 ) {
+    val listState = rememberLazyListState()
     Scaffold(
         topBar = { ScreenTitle("Settings", caption = "App & accounts") },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier
+        Box(
+            Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item {
-                val scheme = MaterialTheme.colorScheme
-                Card(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
-                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
-                ) {
-                    Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-                        Text("OurSkoda", style = MaterialTheme.typography.titleLarge)
-                        Spacer(Modifier.height(3.dp))
-                        MicroLabel("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                        Spacer(Modifier.height(12.dp))
-                        Hairline()
-                        Spacer(Modifier.height(10.dp))
-                        CardNote(
-                            "Family garage for the MySkoda public API. API keys are stored " +
-                                "encrypted on this device, one per car.",
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item {
+                    val scheme = MaterialTheme.colorScheme
+                    Card(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+                    ) {
+                        Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+                            Text("OurSkoda", style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.height(3.dp))
+                            MicroLabel("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                            Spacer(Modifier.height(12.dp))
+                            Hairline()
+                            Spacer(Modifier.height(10.dp))
+                            CardNote(
+                                "Family garage for the MySkoda public API. API keys are stored " +
+                                    "encrypted on this device, one per car.",
+                            )
+                        }
+                    }
+                }
+                item {
+                    AppearanceCard(
+                        mode = viewModel.themeMode,
+                        onSelect = viewModel::applyThemeMode,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                if (isDebug) {
+                    item {
+                        DeveloperCard(
+                            apiBaseUrl = viewModel.apiBaseUrl,
+                            onApply = viewModel::applyApiBaseUrl,
+                            modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
                 }
             }
-            item {
-                AppearanceCard(
-                    mode = viewModel.themeMode,
-                    onSelect = viewModel::applyThemeMode,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-            }
-            if (isDebug) {
-                item {
-                    DeveloperCard(
-                        apiBaseUrl = viewModel.apiBaseUrl,
-                        onApply = viewModel::applyApiBaseUrl,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                }
-            }
+            ScrollToTopButton(
+                listState = listState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 }

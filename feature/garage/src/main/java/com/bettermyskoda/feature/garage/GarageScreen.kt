@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
@@ -40,6 +41,7 @@ import com.bettermyskoda.core.model.ProblemTypes
 import com.bettermyskoda.core.model.VehicleLoadResult
 import com.bettermyskoda.core.ui.components.AccountCard
 import com.bettermyskoda.core.ui.components.ScreenTitle
+import com.bettermyskoda.core.ui.components.ScrollToTopButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,6 +52,7 @@ fun GarageScreen(
     onVehicleClick: (String) -> Unit,
 ) {
     val state = viewModel.state
+    val listState = rememberLazyListState()
     var renamingAccount by remember { mutableStateOf<Account?>(null) }
 
     val carCount = state.vehicles.size
@@ -86,6 +89,7 @@ fun GarageScreen(
                     CircularProgressIndicator()
                 }
                 else -> LazyColumn(
+                    state = listState,
                     modifier = Modifier.imePadding(),
                     contentPadding = PaddingValues(top = 2.dp, bottom = 110.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -108,6 +112,10 @@ fun GarageScreen(
                     }
                 }
             }
+            ScrollToTopButton(
+                listState = listState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
         renamingAccount?.let { account ->
             var text by remember(account.id) { mutableStateOf(account.label) }

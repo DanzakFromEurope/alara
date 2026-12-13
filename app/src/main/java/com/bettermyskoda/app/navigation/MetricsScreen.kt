@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import coil3.ImageLoader
 import com.bettermyskoda.core.common.formatEpochMs
 import com.bettermyskoda.core.data.VehicleRepository
@@ -73,6 +76,7 @@ import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.HeroPanel
 import com.bettermyskoda.core.ui.components.MicroLabel
 import com.bettermyskoda.core.ui.components.ScreenTitle
+import com.bettermyskoda.core.ui.components.ScrollToTopButton
 import com.bettermyskoda.core.ui.components.Stat
 import com.bettermyskoda.core.ui.components.StatStrip
 import com.bettermyskoda.core.ui.components.StatusTone
@@ -100,6 +104,8 @@ fun MetricsScreen(
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     var showFleet by remember { mutableStateOf(false) }
+    // Shared by the car and fleet lists so one button serves whichever is on screen.
+    val listState = rememberLazyListState()
 
     val allVins = remember(accounts) { accounts.flatMap { it.vehicleVins }.distinct() }
     val vin = selectedVin
@@ -155,11 +161,19 @@ fun MetricsScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            // Raised above the list so the button stays legible over a card scrolled under it.
+            ScrollToTopButton(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(1f),
+            )
             if (showFleet && allVins.size > 1) {
                 FleetMetricsList(
                     accounts = accounts,
                     allCache = allCache,
                     allHistory = allHistory,
+                    state = listState,
                 )
                 return@PullToRefreshBox
             }
@@ -175,6 +189,7 @@ fun MetricsScreen(
                 return@PullToRefreshBox
             }
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -748,6 +763,7 @@ private fun FleetMetricsList(
     accounts: List<Account>,
     allCache: Map<String, CachedVehicle>,
     allHistory: Map<String, List<VehicleSnapshot>>,
+    state: LazyListState,
 ) {
     val scheme = MaterialTheme.colorScheme
     val rows = remember(accounts, allCache, allHistory) {
@@ -775,6 +791,7 @@ private fun FleetMetricsList(
     val maxCar30 = (rows.maxOfOrNull { it.km30 } ?: 0.0).coerceAtLeast(1.0)
 
     LazyColumn(
+        state = state,
         contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {

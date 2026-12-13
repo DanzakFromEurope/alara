@@ -99,6 +99,7 @@ import com.bettermyskoda.core.ui.components.Footnote
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.HeroPanel
 import com.bettermyskoda.core.ui.components.MicroLabel
+import com.bettermyskoda.core.ui.components.ScrollToTopButton
 import com.bettermyskoda.core.ui.components.Stat
 import com.bettermyskoda.core.ui.components.StatStrip
 import com.bettermyskoda.core.ui.components.StatusTone
@@ -305,6 +306,10 @@ fun VehicleScreen(
                 }
                 item { Spacer(Modifier.height(24.dp)) }
             }
+            ScrollToTopButton(
+                listState = listState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
         if (showSpecDialog) {
             SpecDialog(
