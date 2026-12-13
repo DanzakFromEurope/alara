@@ -117,6 +117,18 @@ fun BetterMyskodaApp(container: AppContainer, startVin: String? = null) {
         performNavigateTab(tabRoute)
     }
 
+    /**
+     * Steps to the neighbouring car in place, as a swipe does. Only the vehicle entry is replaced:
+     * rebuilding the whole stack tore down the graph and left the screen blank for half a second
+     * before the new car could compose.
+     */
+    fun navigateSwipeCar(vin: String, fromSwipe: String) {
+        navController.navigate("vehicle/$vin?fromSwipe=$fromSwipe") {
+            popUpTo(ROUTE_VEHICLE) { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+
     /** Car tab: open the last viewed vehicle if it still belongs to an account, else Garage. */
     fun openCar() {
         scope.launch {
@@ -252,13 +264,13 @@ fun BetterMyskodaApp(container: AppContainer, startVin: String? = null) {
                     onSwipeNextCar = if (allVins.size > 1) {
                         {
                             val nextVin = allVins[(currentIndex + 1) % allVins.size]
-                            performNavigateTab("vehicle/$nextVin?fromSwipe=next")
+                            navigateSwipeCar(nextVin, "next")
                         }
                     } else null,
                     onSwipePreviousCar = if (allVins.size > 1) {
                         {
                             val prevVin = allVins[(currentIndex - 1 + allVins.size) % allVins.size]
-                            performNavigateTab("vehicle/$prevVin?fromSwipe=prev")
+                            navigateSwipeCar(prevVin, "prev")
                         }
                     } else null,
                 )

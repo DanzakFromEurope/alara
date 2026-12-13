@@ -1,5 +1,11 @@
 package com.bettermyskoda.feature.vehicle
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.ContentScale
@@ -105,6 +112,7 @@ import com.bettermyskoda.core.ui.components.StatStrip
 import com.bettermyskoda.core.ui.components.StatusTone
 import com.bettermyskoda.core.ui.components.VehicleStatusDiagram
 import com.bettermyskoda.core.ui.components.sampledCarPaint
+import kotlinx.coroutines.delay
 import java.time.Instant
 import kotlin.math.roundToInt
 import java.time.ZoneId
@@ -167,18 +175,46 @@ fun VehicleScreen(
                 .padding(padding),
         ) {
             if (vehicle == null && state.isLoading) {
-                Column(
-                    Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    CircularProgressIndicator()
+                // A cached car fills the page almost at once, so the spinner waits a beat rather
+                // than flashing up and vanishing between two frames.
+                var showSpinner by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    delay(120)
+                    showSpinner = true
+                }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    AnimatedVisibility(
+                        visible = showSpinner,
+                        enter = fadeIn(tween(220)),
+                        exit = fadeOut(tween(160)),
+                    ) {
+                        CircularProgressIndicator()
+                    }
                 }
                 return@PullToRefreshBox
             }
+            // Reached once the car is in hand. The page is rebuilt for every car, so this runs per
+            // build and eases the content up under the loader instead of swapping it in.
+            val appearance = remember { Animatable(0f) }
+            LaunchedEffect(Unit) {
+                appearance.animateTo(1f, tween(340, easing = LinearOutSlowInEasing))
+            }
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().imePadding(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    // Only while easing in — once settled no layer sits between list and screen.
+                    .then(
+                        if (appearance.value < 1f) {
+                            Modifier.graphicsLayer {
+                                alpha = appearance.value
+                                translationY = (1f - appearance.value) * 14.dp.toPx()
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 110.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
