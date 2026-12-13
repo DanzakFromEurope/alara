@@ -309,16 +309,15 @@ fun DrivingCarStage(
         // Leaving covers more ground than arriving, so it needs its own (much higher) speed
         // to stay out of the way of whatever comes next.
         val driveOutMs = ((driveOutDistPx / (speedPxPerSec * 7f)) * 1000f).roundToInt().coerceIn(220, 420)
-        // Swipes use two ground speeds: the car rolls in over the short right-hand distance in
-        // 0.52 s and leaves ~2.6x faster, which is what separates them in the eye. Both directions
-        // share each speed, though they cover different distances: to the right only the nose has
-        // to clear the edge, to the left the whole body has to.
-        val arriveSpeedPxPerSec = driveInDistPx / 0.52f
-        val leaveSpeedPxPerSec = arriveSpeedPxPerSec * 2.6f
-        val arriveFromRightMs = ((driveInDistPx / arriveSpeedPxPerSec) * 1000f).roundToInt()
-        val arriveFromLeftMs = ((driveOutDistPx / arriveSpeedPxPerSec) * 1000f).roundToInt()
-        val leaveToRightMs = ((driveInDistPx / leaveSpeedPxPerSec) * 1000f).roundToInt()
-        val leaveToLeftMs = ((driveOutDistPx / leaveSpeedPxPerSec) * 1000f).roundToInt()
+        // Swipes use two speeds, both measured over the short right-hand distance: the car rolls in
+        // over it in 0.78 s and leaves over it in 0.2 s, so the departure is nearly 4x quicker.
+        // The opposite direction gets proportionally longer because the distance differs: to the
+        // right only the nose has to clear the edge, to the left the whole body has to.
+        val distanceRatio = driveOutDistPx / driveInDistPx
+        val arriveFromRightMs = 780
+        val leaveToRightMs = 200
+        val arriveFromLeftMs = (arriveFromRightMs * distanceRatio).roundToInt()
+        val leaveToLeftMs = (leaveToRightMs * distanceRatio).roundToInt()
 
         // Entrance when the stage first appears. Waits for the art: otherwise the animation
         // plays behind the placeholder and the car pops into its resting spot at the end.
