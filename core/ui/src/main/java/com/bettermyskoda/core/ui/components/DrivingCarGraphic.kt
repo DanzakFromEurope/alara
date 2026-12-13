@@ -2,6 +2,7 @@ package com.bettermyskoda.core.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -39,6 +40,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -56,6 +58,8 @@ import coil3.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -82,14 +86,46 @@ private data class LoadedCarArt(
 /** Bounded in-memory LRU cache of cropped car renders + detected wheel circles keyed by renderUrl. */
 private val carArtCache = LruCache<String, LoadedCarArt>(6)
 
+/**
+ * Folder for renders processed in an earlier run. The suffix is a format version: bump it when the
+ * crop or the wheel detection changes, so stale files are never paired with new processing.
+ */
+private const val CAR_ART_DIR = "car-art-v1"
+
+/**
+ * Filename stem for [renderUrl]. Only the path is hashed, because tokens in the query string are
+ * refreshed by the API and must not orphan an otherwise identical render.
+ */
+private fun carArtKey(renderUrl: String): String =
+    renderUrl.substringBefore('?').substringBefore('#').hashCode().toUInt().toString(16)
+
+private fun carArtFile(context: Context, key: String, extension: String) =
+    File(File(context.cacheDir, CAR_ART_DIR), "$key.$extension")
+
 /** Leaving the screen: starts from rest and keeps picking up speed the whole way out. */
 private val accelerateEasing = CubicBezierEasing(0.4f, 0.0f, 1.0f, 1.0f)
 
 /** Arriving after a swipe: comes in fast and settles, the way a car rolls up and stops. */
 private val decelerateEasing = CubicBezierEasing(0.0f, 0.0f, 0.2f, 1.0f)
 
-/** Loads [renderUrl], crops the empty padding around the car and detects its wheels. */
+/**
+ * Loads [renderUrl] and saves the result, so the expensive part — cropping and wheel detection —
+ * happens once per car and later runs only decode the crop.
+ */
 private suspend fun loadCarArt(
+    context: Context,
+    imageLoader: ImageLoader,
+    renderUrl: String,
+): LoadedCarArt? {
+    val key = carArtKey(renderUrl)
+    readSavedCarArt(context, key)?.let { return it }
+    val art = fetchCarArt(context, imageLoader, renderUrl) ?: return null
+    saveCarArt(context, key, art)
+    return art
+}
+
+/** Downloads [renderUrl], crops the empty padding around the car and detects its wheels. */
+private suspend fun fetchCarArt(
     context: Context,
     imageLoader: ImageLoader,
     renderUrl: String,
@@ -108,6 +144,40 @@ private suspend fun loadCarArt(
         )
     } else {
         null
+    }
+}
+
+/** Crop and wheels saved by an earlier run, or null when there is nothing usable to reuse. */
+private suspend fun readSavedCarArt(context: Context, key: String): LoadedCarArt? =
+    withContext(Dispatchers.IO) {
+        val png = carArtFile(context, key, "png")
+        val wheels = carArtFile(context, key, "wheels")
+        if (!png.exists() || !wheels.exists()) return@withContext null
+        runCatching {
+            val bitmap = requireNotNull(BitmapFactory.decodeFile(png.absolutePath))
+            val circles = wheels.readLines()
+                .filter { it.isNotBlank() }
+                .map { line ->
+                    val (cx, cy, radius) = line.split(',').map { it.toFloat() }
+                    NormalizedWheel(cx, cy, radius)
+                }
+            LoadedCarArt(bitmap.asImageBitmap(), circles)
+        }.getOrNull()
+    }
+
+private suspend fun saveCarArt(context: Context, key: String, art: LoadedCarArt) {
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.cacheDir, CAR_ART_DIR).apply { mkdirs() }
+            FileOutputStream(File(dir, "$key.png")).use { out ->
+                art.image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            File(dir, "$key.wheels").writeText(
+                art.wheels.joinToString("\n") { wheel ->
+                    "${wheel.cxFraction},${wheel.cyFraction},${wheel.radiusHeightFraction}"
+                },
+            )
+        }
     }
 }
 
