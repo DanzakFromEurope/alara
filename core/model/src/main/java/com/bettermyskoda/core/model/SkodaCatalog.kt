@@ -53,13 +53,18 @@ object SkodaCatalog {
 
     private fun octaviaOptions(year: Int): SkodaModelOptions = when {
         year >= 2024 -> SkodaModelOptions(
-            trims = listOf("Essence", "Selection", "Top Selection", "First Edition", "Sportline", "RS", "L&K"),
+            trims = listOf(
+                "Essence", "Selection", "Top Selection", "First Edition",
+                "SE Technology", "SE L", "Select", "Style", "Sportline", "RS", "vRS", "L&K",
+            ),
             engines = listOf(
+                "1.4 TSI 110 kW",
                 "1.5 TSI 85 kW",
                 "1.5 TSI 110 kW",
                 "1.5 TSI m-HEV 85 kW",
                 "1.5 TSI m-HEV 110 kW",
                 "2.0 TSI 150 kW",
+                "2.0 TSI 180 kW (RS)",
                 "2.0 TSI 195 kW (RS)",
                 "2.0 TDI 85 kW",
                 "2.0 TDI 110 kW",
@@ -68,9 +73,13 @@ object SkodaCatalog {
             dimensions = "4698 × 1829 × 1470 mm",
         )
         year >= 2020 -> SkodaModelOptions(
-            trims = listOf("Active", "Ambition", "Style", "First Edition", "Sportline", "RS", "Scout", "L&K"),
+            trims = listOf(
+                "Active", "Ambition", "Style", "First Edition",
+                "SE", "SE Technology", "SE L", "Sportline", "RS", "vRS", "Scout", "L&K",
+            ),
             engines = listOf(
                 "1.0 TSI 81 kW",
+                "1.4 TSI 110 kW",
                 "1.5 TSI 110 kW",
                 "1.4 TSI iV 150 kW",
                 "1.4 TSI iV 180 kW (RS)",
@@ -84,7 +93,7 @@ object SkodaCatalog {
             dimensions = "4689 × 1829 × 1470 mm",
         )
         else -> SkodaModelOptions(
-            trims = listOf("Active", "Ambition", "Style", "RS", "Scout", "L&K"),
+            trims = listOf("Active", "Ambition", "Style", "SE", "SE L", "RS", "vRS", "Scout", "L&K"),
             engines = listOf("1.0 TSI", "1.4 TSI", "1.5 TSI", "1.8 TSI", "2.0 TSI", "1.6 TDI", "2.0 TDI"),
             drivetrains = listOf("FWD", "4x4"),
             dimensions = "4670 × 1814 × 1461 mm",
@@ -93,7 +102,10 @@ object SkodaCatalog {
 
     private fun superbOptions(year: Int): SkodaModelOptions = if (year >= 2024) {
         SkodaModelOptions(
-            trims = listOf("Essence", "Selection", "Top Selection", "Sportline", "L&K"),
+            trims = listOf(
+                "Essence", "Selection", "Top Selection",
+                "SE Technology", "SE L", "Sportline", "L&K",
+            ),
             engines = listOf(
                 "1.5 TSI m-HEV 110 kW",
                 "1.5 TSI iV 150 kW",
@@ -107,11 +119,15 @@ object SkodaCatalog {
         )
     } else {
         SkodaModelOptions(
-            trims = listOf("Active", "Ambition", "Style", "Sportline", "Scout", "L&K"),
+            trims = listOf(
+                "Active", "Ambition", "Style",
+                "SE", "SE Technology", "SE L", "Sportline", "Scout", "L&K",
+            ),
             engines = listOf(
                 "1.5 TSI 110 kW",
                 "1.4 TSI iV 160 kW",
                 "2.0 TSI 140 kW",
+                "2.0 TSI 162 kW",
                 "2.0 TSI 206 kW",
                 "2.0 TDI 110 kW",
                 "2.0 TDI 147 kW",
@@ -123,10 +139,14 @@ object SkodaCatalog {
 
     private fun kodiaqOptions(year: Int): SkodaModelOptions = if (year >= 2024) {
         SkodaModelOptions(
-            trims = listOf("Selection", "Top Selection", "First Edition", "Sportline", "RS"),
+            trims = listOf(
+                "Selection", "Top Selection", "First Edition",
+                "SE", "SE L", "Select", "Style", "Sportline", "RS", "vRS",
+            ),
             engines = listOf(
                 "1.5 TSI m-HEV 110 kW",
                 "1.5 TSI iV 150 kW",
+                "2.0 TSI 140 kW",
                 "2.0 TSI 150 kW",
                 "2.0 TSI 195 kW (RS)",
                 "2.0 TDI 110 kW",
@@ -137,9 +157,14 @@ object SkodaCatalog {
         )
     } else {
         SkodaModelOptions(
-            trims = listOf("Active", "Ambition", "Style", "Sportline", "Scout", "RS", "L&K"),
+            trims = listOf(
+                "Active", "Ambition", "Style",
+                "SE", "SE Drive", "SE L", "Sportline", "Scout", "RS", "vRS", "L&K",
+            ),
             engines = listOf(
+                "1.4 TSI 110 kW",
                 "1.5 TSI 110 kW",
+                "2.0 TSI 132 kW",
                 "2.0 TSI 140 kW",
                 "2.0 TSI 180 kW (RS)",
                 "2.0 TDI 110 kW",
@@ -152,15 +177,32 @@ object SkodaCatalog {
 
     private fun karoqOptions(year: Int): SkodaModelOptions = if (year >= 2024) {
         SkodaModelOptions(
-            trims = listOf("Selection", "Top Selection", "Sportline"),
-            engines = listOf("1.0 TSI 85 kW", "1.5 TSI 110 kW", "2.0 TSI 140 kW", "2.0 TDI 85 kW", "2.0 TDI 110 kW"),
+            trims = listOf(
+                "Selection", "Top Selection",
+                "SE Drive", "SE L", "Select", "Style", "Sportline",
+            ),
+            engines = listOf(
+                "1.0 TSI 85 kW",
+                "1.4 TSI 110 kW",
+                "1.5 TSI 110 kW",
+                "2.0 TSI 140 kW",
+                "2.0 TDI 85 kW",
+                "2.0 TDI 110 kW",
+            ),
             drivetrains = listOf("FWD", "4x4"),
             dimensions = "4390 × 1841 × 1603 mm",
         )
     } else {
         SkodaModelOptions(
-            trims = listOf("Active", "Ambition", "Style", "Sportline", "Scout"),
-            engines = listOf("1.0 TSI 81 kW", "1.5 TSI 110 kW", "2.0 TSI 140 kW", "2.0 TDI 85 kW", "2.0 TDI 110 kW"),
+            trims = listOf("Active", "Ambition", "Style", "SE", "SE L", "Sportline", "Scout"),
+            engines = listOf(
+                "1.0 TSI 81 kW",
+                "1.4 TSI 110 kW",
+                "1.5 TSI 110 kW",
+                "2.0 TSI 140 kW",
+                "2.0 TDI 85 kW",
+                "2.0 TDI 110 kW",
+            ),
             drivetrains = listOf("FWD", "4x4"),
             dimensions = "4382 × 1841 × 1603 mm",
         )
@@ -168,14 +210,17 @@ object SkodaCatalog {
 
     private fun kamiqOptions(year: Int): SkodaModelOptions = if (year >= 2024) {
         SkodaModelOptions(
-            trims = listOf("Essence", "Selection", "Top Selection", "Monte Carlo"),
+            trims = listOf(
+                "Essence", "Selection", "Top Selection",
+                "SE", "SE L", "Select", "Style", "Signature", "Monte Carlo",
+            ),
             engines = listOf("1.0 TSI 70 kW", "1.0 TSI 85 kW", "1.5 TSI 110 kW"),
             drivetrains = listOf("FWD"),
             dimensions = "4241 × 1793 × 1553 mm",
         )
     } else {
         SkodaModelOptions(
-            trims = listOf("Active", "Ambition", "Style", "Monte Carlo", "Scoutline"),
+            trims = listOf("Active", "Ambition", "Style", "SE", "SE L", "Signature", "Monte Carlo", "Scoutline"),
             engines = listOf("1.0 TSI 70 kW", "1.0 TSI 81 kW", "1.5 TSI 110 kW", "1.0 G-TEC"),
             drivetrains = listOf("FWD"),
             dimensions = "4241 × 1793 × 1553 mm",
@@ -184,14 +229,17 @@ object SkodaCatalog {
 
     private fun scalaOptions(year: Int): SkodaModelOptions = if (year >= 2024) {
         SkodaModelOptions(
-            trims = listOf("Essence", "Selection", "Top Selection", "Monte Carlo"),
+            trims = listOf(
+                "Essence", "Selection", "Top Selection",
+                "SE", "SE L", "Select", "Style", "Signature", "Monte Carlo",
+            ),
             engines = listOf("1.0 TSI 70 kW", "1.0 TSI 85 kW", "1.5 TSI 110 kW"),
             drivetrains = listOf("FWD"),
             dimensions = "4362 × 1793 × 1471 mm",
         )
     } else {
         SkodaModelOptions(
-            trims = listOf("Active", "Ambition", "Style", "Monte Carlo"),
+            trims = listOf("Active", "Ambition", "Style", "SE", "SE L", "Signature", "Monte Carlo"),
             engines = listOf("1.0 TSI 70 kW", "1.0 TSI 81 kW", "1.5 TSI 110 kW", "1.0 G-TEC"),
             drivetrains = listOf("FWD"),
             dimensions = "4362 × 1793 × 1471 mm",
@@ -200,14 +248,17 @@ object SkodaCatalog {
 
     private fun fabiaOptions(year: Int): SkodaModelOptions = if (year >= 2024) {
         SkodaModelOptions(
-            trims = listOf("Essence", "Selection", "Top Selection", "Monte Carlo"),
+            trims = listOf(
+                "Essence", "Selection", "Top Selection",
+                "SE Comfort", "SE L", "Colour Edition", "Select", "Monte Carlo",
+            ),
             engines = listOf("1.0 MPI 59 kW", "1.0 TSI 70 kW", "1.0 TSI 85 kW", "1.5 TSI 110 kW"),
             drivetrains = listOf("FWD"),
             dimensions = "4108 × 1780 × 1459 mm",
         )
     } else {
         SkodaModelOptions(
-            trims = listOf("Active", "Ambition", "Style", "Monte Carlo"),
+            trims = listOf("Active", "Ambition", "Style", "SE", "SE Comfort", "SE L", "Colour Edition", "Monte Carlo"),
             engines = listOf("1.0 MPI 59 kW", "1.0 TSI 70 kW", "1.0 TSI 81 kW", "1.5 TSI 110 kW"),
             drivetrains = listOf("FWD"),
             dimensions = "4108 × 1780 × 1459 mm",
@@ -216,14 +267,14 @@ object SkodaCatalog {
 
     private fun enyaqOptions(year: Int): SkodaModelOptions = if (year >= 2024) {
         SkodaModelOptions(
-            trims = listOf("Selection", "Top Selection", "Sportline", "RS", "L&K"),
+            trims = listOf("Selection", "Top Selection", "SE L", "Edition", "Sportline", "RS", "vRS", "L&K"),
             engines = listOf("50 (52 kWh)", "60 (58 kWh)", "85 (77 kWh)", "85x (77 kWh)", "RS (77 kWh)"),
             drivetrains = listOf("RWD", "4x4"),
             dimensions = "4649 × 1879 × 1616 mm",
         )
     } else {
         SkodaModelOptions(
-            trims = listOf("Selection", "Founders Edition", "Sportline", "RS"),
+            trims = listOf("Selection", "Edition", "Founders Edition", "Sportline", "RS", "vRS"),
             engines = listOf("50 (52 kWh)", "60 (58 kWh)", "80 (77 kWh)", "80x (77 kWh)", "RS (77 kWh)"),
             drivetrains = listOf("RWD", "4x4"),
             dimensions = "4649 × 1879 × 1616 mm",
@@ -231,7 +282,7 @@ object SkodaCatalog {
     }
 
     private fun elroqOptions(@Suppress("UNUSED_PARAMETER") year: Int): SkodaModelOptions = SkodaModelOptions(
-        trims = listOf("Essence", "Selection", "First Edition", "Sportline", "RS"),
+        trims = listOf("Essence", "Selection", "SE", "SE L", "Edition", "First Edition", "Sportline", "RS", "vRS"),
         engines = listOf("50 (52 kWh)", "60 (59 kWh)", "85 (77 kWh)", "85x (77 kWh)", "RS (77 kWh)"),
         drivetrains = listOf("RWD", "4x4"),
         dimensions = "4488 × 1884 × 1625 mm",

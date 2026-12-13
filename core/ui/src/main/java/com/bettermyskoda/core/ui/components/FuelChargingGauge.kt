@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bettermyskoda.core.common.formatEpochMs
 import com.bettermyskoda.core.model.ChargingSection
+import com.bettermyskoda.core.ui.theme.LocalDistanceUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -43,6 +44,7 @@ fun EnergyLevelBar(
     val tickColor = scheme.surfaceContainerLow.copy(alpha = 0.7f)
     val targetColor = scheme.onSurface
 
+    val distUnit = LocalDistanceUnit.current
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -56,7 +58,7 @@ fun EnergyLevelBar(
             ) {
                 rangeKm?.let {
                     Text(
-                        "${it.roundToInt()} km",
+                        distUnit.formatDistance(it),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -144,6 +146,7 @@ fun ChargingProgressGauge(
             )
         }
 
+        val distUnit = LocalDistanceUnit.current
         val pills = buildList {
             charging.state?.takeIf { it.isNotBlank() }?.let { raw ->
                 val tone = when (raw.uppercase()) {
@@ -157,7 +160,7 @@ fun ChargingProgressGauge(
                 add(String.format(Locale.ROOT, "%.1f kW", kw) to StatusTone.Active)
             }
             charging.chargingRateInKmPerHour?.takeIf { it > 0.0 }?.let { kmh ->
-                add("+${kmh.roundToInt()} km/h" to StatusTone.Active)
+                add("+${distUnit.formatRate(kmh)}" to StatusTone.Active)
             }
             val isCharging = charging.state?.equals("CHARGING", ignoreCase = true) == true
             if (isCharging) {

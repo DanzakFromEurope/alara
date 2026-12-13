@@ -62,6 +62,7 @@ import com.bettermyskoda.core.data.VehicleRepository
 import com.bettermyskoda.core.ui.components.CardNote
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.MicroLabel
+import com.bettermyskoda.core.ui.theme.LocalDistanceUnit
 import com.bettermyskoda.core.ui.components.ScrollToTopButton
 import com.bettermyskoda.core.ui.components.Stat
 import com.bettermyskoda.core.ui.components.StatStrip
@@ -290,9 +291,10 @@ private fun ServiceEntryCard(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(entry.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    val distUnit = LocalDistanceUnit.current
                     val meta = buildList {
                         add(formatEpochMs(entry.dateEpochMs, "d MMM yyyy"))
-                        entry.mileageKm?.let { add("$it km") }
+                        entry.mileageKm?.let { add(distUnit.formatDistance(it)) }
                         entry.cost?.let { add(String.format(Locale.ROOT, "%.0f", it)) }
                     }.joinToString(" · ")
                     Text(meta, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.bettermyskoda.core.common.AppDispatchers
+import com.bettermyskoda.core.model.DistanceUnit
 import com.bettermyskoda.core.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -80,12 +81,26 @@ class SettingsStore(
         context.dataStore.edit { prefs -> prefs[THEME_MODE_KEY] = mode.name }
     }
 
+    /** Metric (km) vs Imperial (mi) distance display preference. */
+    val distanceUnit: Flow<DistanceUnit> = prefsFlow
+        .map { prefs ->
+            prefs[DISTANCE_UNIT_KEY]
+                ?.let { stored -> DistanceUnit.entries.firstOrNull { it.name == stored } }
+                ?: DistanceUnit.Metric
+        }
+        .flowOn(dispatchers.io)
+
+    suspend fun setDistanceUnit(unit: DistanceUnit) = withContext(dispatchers.io) {
+        context.dataStore.edit { prefs -> prefs[DISTANCE_UNIT_KEY] = unit.name }
+    }
+
     companion object {
         const val DEFAULT_API_BASE_URL = "https://public.api.connect.skoda-auto.cz/"
         private val API_BASE_URL_KEY = stringPreferencesKey("api_base_url")
         private val LAST_VEHICLE_VIN_KEY = stringPreferencesKey("last_vehicle_vin")
         private val WIDGET_VEHICLE_VIN_KEY = stringPreferencesKey("widget_vehicle_vin")
         private val THEME_MODE_KEY = stringPreferencesKey("theme_mode")
+        private val DISTANCE_UNIT_KEY = stringPreferencesKey("distance_unit")
         private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
     }
 }

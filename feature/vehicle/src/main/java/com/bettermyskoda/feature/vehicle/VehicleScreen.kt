@@ -102,7 +102,9 @@ import com.bettermyskoda.core.model.VehiclePaint
 import com.bettermyskoda.core.model.VehicleCommand
 import com.bettermyskoda.core.model.VehicleOperation
 import com.bettermyskoda.core.model.VehicleError
+import com.bettermyskoda.core.model.DistanceUnit
 import com.bettermyskoda.core.model.VehicleSpec
+import com.bettermyskoda.core.ui.theme.LocalDistanceUnit
 import com.bettermyskoda.core.model.VehicleState
 import com.bettermyskoda.core.model.VinValidator
 import com.bettermyskoda.core.model.burnsFuel
@@ -234,6 +236,7 @@ fun VehicleScreen(
             LaunchedEffect(Unit) {
                 appearance.animateTo(1f, tween(340, easing = LinearOutSlowInEasing))
             }
+            val distUnit = LocalDistanceUnit.current
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -280,7 +283,7 @@ fun VehicleScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
-                val heroStats = heroStats(vehicle)
+                val heroStats = heroStats(vehicle, distUnit)
                 if (heroStats.isNotEmpty()) {
                     item {
                         StatStrip(heroStats, Modifier.padding(horizontal = 16.dp))
@@ -531,11 +534,11 @@ private fun heroPills(vehicle: VehicleState?): List<Pair<String, StatusTone>> {
 }
 
 /** Range + energy level(s): 2 tiles for BEV/ICE, 3 tiles (Range · Battery · Fuel) for PHEV. */
-private fun heroStats(vehicle: VehicleState?): List<Stat> {
+private fun heroStats(vehicle: VehicleState?, distUnit: DistanceUnit): List<Stat> {
     val out = mutableListOf<Stat>()
     val rangeKm = vehicle?.fuelStatus?.totalRangeInKm
         ?: vehicle?.charging?.batteryRangeInMeters?.let { it / 1000.0 }
-    rangeKm?.let { out += Stat("Range", "${it.roundToInt()}", "km") }
+    rangeKm?.let { out += Stat("Range", "${distUnit.convert(it).roundToInt()}", distUnit.shortUnit) }
 
     val engines = listOfNotNull(
         vehicle?.fuelStatus?.primaryEngine,
@@ -715,7 +718,8 @@ private fun StatusSection(s: com.bettermyskoda.core.model.StatusSection) {
 @Composable
 private fun OdometerSection(o: com.bettermyskoda.core.model.OdometerSection) {
     SectionCard("Odometer", Icons.Default.Speed, o.capturedAtEpochMs) {
-        KV("Mileage", o.mileageInKm?.let { "$it km" })
+        val distUnit = LocalDistanceUnit.current
+        KV("Mileage", o.mileageInKm?.let { distUnit.formatDistance(it) })
     }
 }
 
@@ -768,7 +772,8 @@ private fun FuelSection(
             Spacer(Modifier.height(10.dp))
         }
         if (!renderedBar || engines.size > 1) {
-            KV("Total range", f.totalRangeInKm?.let { "${it.toInt()} km" })
+            val distUnit = LocalDistanceUnit.current
+            KV("Total range", f.totalRangeInKm?.let { distUnit.formatDistance(it) })
         }
         KV("To full tank", fillUpEstimate)
     }
@@ -793,7 +798,8 @@ private fun ChargingSection(
         Hairline()
         Spacer(Modifier.height(8.dp))
         val isCharging = c.state?.equals("CHARGING", ignoreCase = true) == true
-        KV("Rate", c.chargingRateInKmPerHour?.takeIf { isCharging }?.let { "${it.toInt()} km/h" })
+        val distUnit = LocalDistanceUnit.current
+        KV("Rate", c.chargingRateInKmPerHour?.takeIf { isCharging }?.let { distUnit.formatRate(it) })
         if (isCharging) {
             KV("Full in", c.remainingTimeToFullInMinutes?.let { "${it / 60}h ${it % 60}m" })
             KV("Fully charged at", c.fullyChargedAtEpochMs?.let { formatDateTime(it) })
@@ -824,13 +830,14 @@ private fun DrivingDataSection(
         val monthly = history.distanceSince(System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000)
         val today = java.time.LocalDate.now()
         val todayKm = history.dailyDistances().lastOrNull { it.day == today }?.km
-        KV("Last 30 days", if (history.isEmpty()) null else "${monthly.roundToInt()} km")
-        KV("Today", todayKm?.let { "${it.roundToInt()} km" })
+        val distUnit = LocalDistanceUnit.current
+        KV("Last 30 days", if (history.isEmpty()) null else distUnit.formatDistance(monthly))
+        KV("Today", todayKm?.let { distUnit.formatDistance(it) })
         val consumption = capacity?.let { history.estimatedConsumptionPer100Km(it) }
         val unit = capacity?.unitLabel ?: "l"
         KV(
             if (capacity?.unit == CapacityUnit.KWh) "Energy (est.)" else "Fuel (est.)",
-            consumption?.let { "%.1f $unit/100 km".format(it) },
+            consumption?.let { "%.1f $unit/${distUnit.perHundredLabel}".format(distUnit.convertPer100(it)) },
         )
         KV("Tracked since", history.firstOrNull()?.ts?.let { formatEpochMs(it, "d MMM yyyy HH:mm") })
         Footnote(
@@ -892,7 +899,8 @@ private fun CarDetailsBottomSheet(
             vin?.modelYear?.let { KV("Model year", it.toString()) }
             vin?.plant?.let { KV("Built in", it) }
             KV("Number plate", v.licensePlate)
-            KV("Mileage", v.odometer?.mileageInKm?.let { "$it km" })
+            val distUnit = LocalDistanceUnit.current
+            KV("Mileage", v.odometer?.mileageInKm?.let { distUnit.formatDistance(it) })
             KV("Car type", v.fuelStatus?.carType)
             KV("Engine", v.fuelStatus?.primaryEngine?.engineType)
             // Entered by the owner — the public API has no technical spec sheet

@@ -8,6 +8,7 @@ import com.bettermyskoda.core.model.CachedVehicle
 import com.bettermyskoda.core.model.CommandOutcome
 import com.bettermyskoda.core.model.ProblemTypes
 import com.bettermyskoda.core.model.RateLimitInfo
+import com.bettermyskoda.core.model.DistanceUnit
 import com.bettermyskoda.core.model.ThemeMode
 import com.bettermyskoda.core.model.VehicleCommand
 import com.bettermyskoda.core.model.VehicleError
@@ -112,6 +113,13 @@ class VehicleRepository(
 
     suspend fun setThemeMode(mode: ThemeMode) = withContext(dispatchers.io) {
         settingsStore.setThemeMode(mode)
+    }
+
+    /** Metric (km) vs Imperial (mi) display preference. */
+    val distanceUnit: Flow<DistanceUnit> = settingsStore.distanceUnit
+
+    suspend fun setDistanceUnit(unit: DistanceUnit) = withContext(dispatchers.io) {
+        settingsStore.setDistanceUnit(unit)
     }
 
     /**

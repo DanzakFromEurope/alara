@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,8 +23,10 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bettermyskoda.app.navigation.BetterMyskodaApp
 import com.bettermyskoda.app.widget.VehicleWidgetProvider
+import com.bettermyskoda.core.model.DistanceUnit
 import com.bettermyskoda.core.model.ThemeMode
 import com.bettermyskoda.core.ui.theme.BetterMyskodaTheme
+import com.bettermyskoda.core.ui.theme.LocalDistanceUnit
 
 class MainActivity : ComponentActivity() {
 
@@ -38,6 +41,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by container.vehicleRepository.themeMode
                 .collectAsStateWithLifecycle(initialValue = container.initialThemeMode)
+            val distanceUnit by container.vehicleRepository.distanceUnit
+                .collectAsStateWithLifecycle(initialValue = DistanceUnit.Metric)
             val darkTheme = when (themeMode) {
                 ThemeMode.System -> isSystemInDarkTheme()
                 ThemeMode.Light -> false
@@ -61,7 +66,9 @@ class MainActivity : ComponentActivity() {
                         .statusBarsPadding(),
                     color = background,
                 ) {
-                    BetterMyskodaApp(container, startVin = requestedVin)
+                    CompositionLocalProvider(LocalDistanceUnit provides distanceUnit) {
+                        BetterMyskodaApp(container, startVin = requestedVin)
+                    }
                 }
             }
         }

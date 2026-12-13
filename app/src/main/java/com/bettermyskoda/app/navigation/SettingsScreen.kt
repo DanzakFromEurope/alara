@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.bettermyskoda.app.sync.SmartAlertManager
 import com.bettermyskoda.app.sync.SmartAlertSettings
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
@@ -61,6 +62,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bettermyskoda.app.BuildConfig
 import com.bettermyskoda.core.data.VehicleRepository
+import com.bettermyskoda.core.model.DistanceUnit
 import com.bettermyskoda.core.model.ThemeMode
 import com.bettermyskoda.core.storage.SettingsStore
 import com.bettermyskoda.core.ui.components.CardNote
@@ -92,7 +94,7 @@ fun SettingsScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 160.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item {
@@ -164,6 +166,13 @@ fun SettingsScreen(
                     AppearanceCard(
                         mode = viewModel.themeMode,
                         onSelect = viewModel::applyThemeMode,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                item {
+                    UnitsCard(
+                        unit = viewModel.distanceUnit,
+                        onSelect = viewModel::applyDistanceUnit,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
@@ -256,6 +265,64 @@ private val ThemeMode.label: String
         ThemeMode.Dark -> "Dark"
     }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UnitsCard(
+    unit: DistanceUnit,
+    onSelect: (DistanceUnit) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Card(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.Straighten,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = scheme.primary,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text("Units", style = MaterialTheme.typography.titleLarge)
+            }
+            Spacer(Modifier.height(12.dp))
+            Hairline()
+            Spacer(Modifier.height(14.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                DistanceUnit.entries.forEachIndexed { index, entry ->
+                    SegmentedButton(
+                        selected = unit == entry,
+                        onClick = { onSelect(entry) },
+                        shape = SegmentedButtonDefaults.itemShape(index, DistanceUnit.entries.size),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = scheme.primaryContainer,
+                            activeContentColor = scheme.onPrimaryContainer,
+                            activeBorderColor = Color.Transparent,
+                            inactiveContainerColor = Color.Transparent,
+                            inactiveContentColor = scheme.onSurface,
+                            inactiveBorderColor = scheme.outlineVariant,
+                        ),
+                        label = { Text(entry.label) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            CardNote(
+                if (unit == DistanceUnit.Metric) {
+                    "Distances and speeds in km and km/h."
+                } else {
+                    "Distances and speeds in miles and mph (UK)."
+                },
+            )
+        }
+    }
+}
+
 class SettingsViewModel(
     private val repository: VehicleRepository,
 ) : ViewModel() {
@@ -266,12 +333,18 @@ class SettingsViewModel(
     var themeMode by mutableStateOf(ThemeMode.System)
         private set
 
+    var distanceUnit by mutableStateOf(DistanceUnit.Metric)
+        private set
+
     init {
         viewModelScope.launch {
             repository.apiBaseUrl.collectLatest { apiBaseUrl = it }
         }
         viewModelScope.launch {
             repository.themeMode.collectLatest { themeMode = it }
+        }
+        viewModelScope.launch {
+            repository.distanceUnit.collectLatest { distanceUnit = it }
         }
     }
 
@@ -281,6 +354,10 @@ class SettingsViewModel(
 
     fun applyThemeMode(mode: ThemeMode) {
         viewModelScope.launch { repository.setThemeMode(mode) }
+    }
+
+    fun applyDistanceUnit(unit: DistanceUnit) {
+        viewModelScope.launch { repository.setDistanceUnit(unit) }
     }
 }
 

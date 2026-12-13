@@ -89,7 +89,9 @@ import com.bettermyskoda.core.ui.components.CardNote
 import com.bettermyskoda.core.ui.components.Footnote
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.HeroPanel
+import com.bettermyskoda.core.model.DistanceUnit
 import com.bettermyskoda.core.ui.components.MicroLabel
+import com.bettermyskoda.core.ui.theme.LocalDistanceUnit
 import com.bettermyskoda.core.ui.components.ScreenTitle
 import com.bettermyskoda.core.ui.components.ScrollToTopButton
 import com.bettermyskoda.core.ui.components.Stat
@@ -204,6 +206,7 @@ fun MetricsScreen(
                 }
                 return@PullToRefreshBox
             }
+            val distUnit = LocalDistanceUnit.current
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
@@ -218,7 +221,7 @@ fun MetricsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
-                val stats = metricsStats(cached?.state)
+                val stats = metricsStats(cached?.state, distUnit)
                 if (stats.isNotEmpty()) {
                     item(key = "stats-$vin") {
                         StatStrip(stats, Modifier.padding(horizontal = 16.dp))
@@ -330,13 +333,16 @@ private fun MetricsHero(
 }
 
 /** Range / mileage / charge-or-fuel — the three numbers that fit one strip. */
-private fun metricsStats(vehicle: com.bettermyskoda.core.model.VehicleState?): List<Stat> {
+private fun metricsStats(
+    vehicle: com.bettermyskoda.core.model.VehicleState?,
+    distUnit: DistanceUnit,
+): List<Stat> {
     val out = mutableListOf<Stat>()
     val fuel = vehicle?.fuelStatus
     val engine = fuel?.primaryEngine ?: fuel?.secondaryEngine
     val electric = engine?.engineType == "ELECTRIC"
-    fuel?.totalRangeInKm?.let { out += Stat("Range", "${it.roundToInt()}", "km") }
-    vehicle?.odometer?.mileageInKm?.let { out += Stat("Mileage", "$it", "km") }
+    fuel?.totalRangeInKm?.let { out += Stat("Range", "${distUnit.convert(it).roundToInt()}", distUnit.shortUnit) }
+    vehicle?.odometer?.mileageInKm?.let { out += Stat("Mileage", "${distUnit.convert(it.toDouble()).roundToInt()}", distUnit.shortUnit) }
     val pct = engine?.let { if (electric) it.stateOfChargeInPercent else it.fuelLevelInPercent }
     pct?.let { out += Stat(if (electric) "Battery" else "Fuel", "${it.roundToInt()}", "%") }
     return out
@@ -440,10 +446,11 @@ private fun DrivingDataCard(
                 return@Column
             }
 
+            val distUnit = LocalDistanceUnit.current
             StatStrip(
                 stats = listOf(
-                    Stat("7 days", "${last7Total.roundToInt()}", "km"),
-                    Stat("30 days", "${last30Total.roundToInt()}", "km"),
+                    Stat("7 days", "${distUnit.convert(last7Total).roundToInt()}", distUnit.shortUnit),
+                    Stat("30 days", "${distUnit.convert(last30Total).roundToInt()}", distUnit.shortUnit),
                     Stat("Active days", "$activeDays", null),
                 ),
                 modifier = Modifier.padding(top = 10.dp),
@@ -459,9 +466,9 @@ private fun DrivingDataCard(
             Spacer(Modifier.height(18.dp))
             CardNote(
                 if (activeDays30 > 0) {
-                    "Average ${(last30Total / activeDays30).roundToInt()} km per active day (30d)"
+                    "Average ${distUnit.formatDistance(last30Total / activeDays30)} per active day (30d)"
                 } else {
-                    "Average 0 km per day"
+                    "Average ${distUnit.formatDistance(0)} per day"
                 },
             )
             Spacer(Modifier.height(6.dp))
@@ -623,6 +630,7 @@ private fun DrivingHeatmapCard(
                 Spacer(Modifier.height(14.dp))
                 Hairline()
                 Spacer(Modifier.height(12.dp))
+                val distUnit = LocalDistanceUnit.current
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -630,7 +638,7 @@ private fun DrivingHeatmapCard(
                 ) {
                     MicroLabel("30-day cumulative trend")
                     Text(
-                        "${total30Km.roundToInt()} km",
+                        distUnit.formatDistance(total30Km),
                         style = MaterialTheme.typography.labelLarge,
                         color = scheme.primary,
                     )
@@ -755,10 +763,11 @@ private fun RefuelCostCard(
             Spacer(Modifier.height(10.dp))
 
             if (consumption != null) {
-                val per100 = if (capacity?.unit == CapacityUnit.KWh) "kWh/100" else "l/100"
+                val distUnit = LocalDistanceUnit.current
+                val per100 = if (capacity?.unit == CapacityUnit.KWh) "kWh/${distUnit.perHundredLabel}" else "l/${distUnit.perHundredLabel}"
                 val stats = buildList {
-                    add(Stat("Consumption", String.format(Locale.ROOT, "%.1f", consumption), per100))
-                    costPer100?.let { add(Stat("Cost / 100 km", String.format(Locale.ROOT, "%.0f", it), null)) }
+                    add(Stat("Consumption", String.format(Locale.ROOT, "%.1f", distUnit.convertPer100(consumption)), per100))
+                    costPer100?.let { add(Stat("Cost / ${distUnit.perHundredLabel}", String.format(Locale.ROOT, "%.0f", distUnit.convertPer100(it)), null)) }
                     monthlySpend?.let { add(Stat("30d spend", String.format(Locale.ROOT, "%.0f", it), null)) }
                 }
                 StatStrip(stats, bordered = false)
@@ -1023,9 +1032,10 @@ private fun FleetMetricsList(
                                     )
                                     Text(car.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
+                                val distUnit = LocalDistanceUnit.current
                                 val meta = buildList {
-                                    add("${car.km30.roundToInt()} km (30d)")
-                                    car.rangeKm?.let { add("${it.roundToInt()} km range") }
+                                    add("${distUnit.formatDistance(car.km30)} (30d)")
+                                    car.rangeKm?.let { add("${distUnit.formatDistance(it)} range") }
                                     car.energyPercent?.let { add("${it.roundToInt()}%") }
                                 }.joinToString(" · ")
                                 Text(meta, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)

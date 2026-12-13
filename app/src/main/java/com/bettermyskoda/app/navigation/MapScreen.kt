@@ -90,6 +90,7 @@ import com.bettermyskoda.core.data.RangePolygons
 import com.bettermyskoda.core.data.VehicleRepository
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.MicroLabel
+import com.bettermyskoda.core.ui.theme.LocalDistanceUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -246,17 +247,18 @@ fun MapScreen(
                     Column(Modifier.weight(1f)) {
                         Text(label, style = MaterialTheme.typography.titleLarge, maxLines = 1)
                         Spacer(Modifier.height(2.dp))
+                        val distUnit = LocalDistanceUnit.current
                         val subtitleText = when {
                             showRange && loadingRange -> "Computing road range…"
                             showRange && rangePolygons != null -> {
                                 val rp = rangePolygons!!
                                 if (rp.roundTrip.isNotEmpty()) {
-                                    "Road range · ${rp.oneWayKm.roundToInt()} km (round-trip ${rp.roundTripKm.roundToInt()} km)"
+                                    "Road range · ${distUnit.formatDistance(rp.oneWayKm)} (round-trip ${distUnit.formatDistance(rp.roundTripKm)})"
                                 } else {
-                                    "Road range · ${rp.oneWayKm.roundToInt()} km"
+                                    "Road range · ${distUnit.formatDistance(rp.oneWayKm)}"
                                 }
                             }
-                            showRange && totalRangeKm != null -> "Estimated radius · ${totalRangeKm.roundToInt()} km"
+                            showRange && totalRangeKm != null -> "Estimated radius · ${distUnit.formatDistance(totalRangeKm)}"
                             inMotion -> "In motion — location hidden"
                             matchingFavorite != null -> "Parked at ${matchingFavorite.name}"
                             else -> "Parking position"
