@@ -10,7 +10,7 @@ data class VehicleSpec(
     val engine: String? = null,
     val colour: String? = null,
     val dimensions: String? = null,
-    /** Used for the local L/100 km estimate; no API exposes the tank size. */
+    /** Overrides the built-in capacity for the model in the local consumption estimate. */
     val tankCapacityLitres: Double? = null,
     /** Optional fuel price per litre (or electricity price per kWh) for local cost estimates. */
     val energyPricePerUnit: Double? = null,

@@ -17,17 +17,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.bettermyskoda.core.model.VehicleCapacity
 import com.bettermyskoda.core.model.VehicleSpec
 
 /**
  * Editor for the details the public API does not expose. Everything is optional; the
- * tank size is only used for the local l/100 km estimate.
+ * capacity only feeds the local consumption estimate, and leaving it blank keeps the
+ * built-in figure for the model ([defaultCapacity]).
  */
 @Composable
 fun SpecDialog(
     spec: VehicleSpec,
     onDismiss: () -> Unit,
     onSave: (VehicleSpec) -> Unit,
+    defaultCapacity: VehicleCapacity? = null,
 ) {
     var trim by remember(spec) { mutableStateOf(spec.trim.orEmpty()) }
     var engine by remember(spec) { mutableStateOf(spec.engine.orEmpty()) }
@@ -88,7 +91,16 @@ fun SpecDialog(
                         tank = input.filter { it.isDigit() || it == '.' || it == ',' }
                     },
                     label = { Text("Tank / battery capacity (l or kWh)") },
-                    supportingText = { Text("Used for local consumption & cost estimates") },
+                    placeholder = defaultCapacity?.let { cap -> { Text(cap.label) } },
+                    supportingText = {
+                        Text(
+                            if (defaultCapacity != null) {
+                                "Nominal ${defaultCapacity.label} for this model — leave blank to keep it"
+                            } else {
+                                "Used for local consumption & cost estimates"
+                            },
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),

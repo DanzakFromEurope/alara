@@ -61,30 +61,36 @@ fun List<VehicleSnapshot>.distanceSince(fromTs: Long): Double = sumDeltas { prev
 }
 
 /**
- * Estimated fuel consumption in l/100 km from the recorded fuel-level deltas and the
- * owner's tank size. Intervals with a refuel (level going up) or an implausible
- * odometer jump are skipped. Returns null until at least 20 km of clean data exists.
+ * Estimated consumption per 100 km from the recorded level deltas and a known capacity:
+ * litres of fuel for [CapacityUnit.Litres], kWh of charge for [CapacityUnit.KWh]. The level
+ * read is the fuel gauge or the state of charge accordingly. Intervals with a refuel or
+ * recharge (level going up) are skipped, as are implausible odometer jumps. Returns null
+ * until at least 20 km of clean data exists.
  */
-fun List<VehicleSnapshot>.estimatedConsumptionPer100Km(tankCapacityLitres: Double): Double? {
-    if (tankCapacityLitres <= 0) return null
+fun List<VehicleSnapshot>.estimatedConsumptionPer100Km(capacity: VehicleCapacity): Double? {
+    if (capacity.value <= 0) return null
+    val level: (VehicleSnapshot) -> Double? = when (capacity.unit) {
+        CapacityUnit.Litres -> { snapshot -> snapshot.fuelPercent }
+        CapacityUnit.KWh -> { snapshot -> snapshot.socPercent }
+    }
     val sorted = sortedBy { it.ts }
-    var litres = 0.0
+    var used = 0.0
     var km = 0.0
     for (i in 1 until sorted.size) {
         val prev = sorted[i - 1]
         val cur = sorted[i]
         val startKm = prev.mileageKm ?: continue
         val endKm = cur.mileageKm ?: continue
-        val startFuel = prev.fuelPercent ?: continue
-        val endFuel = cur.fuelPercent ?: continue
+        val startLevel = level(prev) ?: continue
+        val endLevel = level(cur) ?: continue
         val distance = (endKm - startKm).toDouble()
         if (distance <= 0 || distance > 400) continue
-        val drop = startFuel - endFuel
-        if (drop < 0) continue // refuelled between the two samples
-        litres += drop / 100.0 * tankCapacityLitres
+        val drop = startLevel - endLevel
+        if (drop < 0) continue // refuelled or recharged between the two samples
+        used += drop / 100.0 * capacity.value
         km += distance
     }
-    return if (km >= 20 && litres > 0) litres / km * 100 else null
+    return if (km >= 20 && used > 0) used / km * 100 else null
 }
 
 private fun List<VehicleSnapshot>.groupByDay(delta: (VehicleSnapshot, VehicleSnapshot) -> Double?): List<DailyDistance> {

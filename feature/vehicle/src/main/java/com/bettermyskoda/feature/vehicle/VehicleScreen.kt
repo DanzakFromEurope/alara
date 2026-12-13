@@ -72,14 +72,18 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import com.bettermyskoda.core.common.formatEpochMs
 import com.bettermyskoda.core.model.CachedVehicle
+import com.bettermyskoda.core.model.CapacityUnit
+import com.bettermyskoda.core.model.VehicleCapacity
 import com.bettermyskoda.core.model.VehicleCommand
 import com.bettermyskoda.core.model.VehicleOperation
 import com.bettermyskoda.core.model.VehicleError
 import com.bettermyskoda.core.model.VehicleSpec
 import com.bettermyskoda.core.model.VehicleState
+import com.bettermyskoda.core.model.burnsFuel
 import com.bettermyskoda.core.model.dailyDistances
 import com.bettermyskoda.core.model.estimatedConsumptionPer100Km
 import com.bettermyskoda.core.model.distanceSince
+import com.bettermyskoda.core.model.resolveCapacity
 import com.bettermyskoda.core.ui.components.CardNote
 import com.bettermyskoda.core.ui.components.CarEntrance
 import com.bettermyskoda.core.ui.components.ChargingProgressGauge
@@ -236,7 +240,7 @@ fun VehicleScreen(
                     item {
                         DrivingDataSection(
                             history = state.history,
-                            tankCapacityLitres = state.spec.tankCapacityLitres,
+                            capacity = resolveCapacity(v.name, state.spec.tankCapacityLitres, v.burnsFuel),
                         )
                     }
                     item {
@@ -291,6 +295,7 @@ fun VehicleScreen(
         if (showSpecDialog) {
             SpecDialog(
                 spec = state.spec,
+                defaultCapacity = resolveCapacity(vehicle?.name, null, vehicle?.burnsFuel ?: false),
                 onDismiss = { showSpecDialog = false },
                 onSave = {
                     showSpecDialog = false
@@ -560,7 +565,7 @@ private fun ChargingSection(c: com.bettermyskoda.core.model.ChargingSection) {
 @Composable
 private fun DrivingDataSection(
     history: List<com.bettermyskoda.core.model.VehicleSnapshot>,
-    tankCapacityLitres: Double?,
+    capacity: VehicleCapacity?,
 ) {
     SectionCard("Driving data", Icons.Default.Speed, history.lastOrNull()?.ts) {
         val monthly = history.distanceSince(System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000)
@@ -568,8 +573,12 @@ private fun DrivingDataSection(
         val todayKm = history.dailyDistances().lastOrNull { it.day == today }?.km
         KV("Last 30 days", if (history.isEmpty()) null else "${monthly.roundToInt()} km")
         KV("Today", todayKm?.let { "${it.roundToInt()} km" })
-        val consumption = tankCapacityLitres?.let { history.estimatedConsumptionPer100Km(it) }
-        KV("Fuel (est.)", consumption?.let { "%.1f l/100 km".format(it) })
+        val consumption = capacity?.let { history.estimatedConsumptionPer100Km(it) }
+        val unit = capacity?.unitLabel ?: "l"
+        KV(
+            if (capacity?.unit == CapacityUnit.KWh) "Energy (est.)" else "Fuel (est.)",
+            consumption?.let { "%.1f $unit/100 km".format(it) },
+        )
         KV("Tracked since", history.firstOrNull()?.ts?.let { formatEpochMs(it, "d MMM yyyy HH:mm") })
         Text(
             "Reconstructed locally from odometer readings (${history.size} samples) — the API has no trip data.",
@@ -608,10 +617,14 @@ private fun CarDetailsSection(
         KV("Engine (manual)", spec.engine)
         KV("Colour", spec.colour)
         KV("Dimensions", spec.dimensions)
-        KV("Tank", spec.tankCapacityLitres?.let { "${it.roundToInt()} l" })
+        val capacity = resolveCapacity(v.name, spec.tankCapacityLitres, v.burnsFuel)
+        KV(
+            "Tank / battery",
+            capacity?.let { "${it.label}${if (spec.tankCapacityLitres == null) " (nominal)" else ""}" },
+        )
         if (spec.isEmpty) {
             Text(
-                "Trim, colour, dimensions and tank size aren't in the API — tap the pencil to add them.",
+                "Trim, colour and dimensions aren't in the API — tap the pencil to add them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

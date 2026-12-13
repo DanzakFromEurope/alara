@@ -54,14 +54,18 @@ import com.bettermyskoda.core.common.formatEpochMs
 import com.bettermyskoda.core.data.VehicleRepository
 import com.bettermyskoda.core.model.Account
 import com.bettermyskoda.core.model.CachedVehicle
+import com.bettermyskoda.core.model.CapacityUnit
 import com.bettermyskoda.core.model.LocalTrip
 import com.bettermyskoda.core.model.RefuelEvent
 import com.bettermyskoda.core.model.VehicleSnapshot
 import com.bettermyskoda.core.model.VehicleSpec
+import com.bettermyskoda.core.model.VehicleState
+import com.bettermyskoda.core.model.burnsFuel
 import com.bettermyskoda.core.model.dailyDistances
 import com.bettermyskoda.core.model.distanceSince
 import com.bettermyskoda.core.model.estimatedConsumptionPer100Km
 import com.bettermyskoda.core.model.refuelEvents
+import com.bettermyskoda.core.model.resolveCapacity
 import com.bettermyskoda.core.model.tripJournal
 import com.bettermyskoda.core.ui.components.CardNote
 import com.bettermyskoda.core.ui.components.Hairline
@@ -231,6 +235,7 @@ fun MetricsScreen(
                     RefuelCostCard(
                         history = history,
                         spec = spec,
+                        vehicle = cached?.state,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
@@ -559,12 +564,33 @@ private fun DrivingHeatmapCard(
 private fun RefuelCostCard(
     history: List<VehicleSnapshot>,
     spec: VehicleSpec,
+    vehicle: VehicleState?,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val model = vehicle?.name
+    val burnsFuel = vehicle?.burnsFuel ?: false
+    val capacity = remember(model, burnsFuel, spec.tankCapacityLitres) {
+        resolveCapacity(model, spec.tankCapacityLitres, burnsFuel)
+    }
     val events = remember(history) { history.refuelEvents(maxEvents = 6) }
-    val consumption = remember(history, spec.tankCapacityLitres) {
-        spec.tankCapacityLitres?.let { history.estimatedConsumptionPer100Km(it) }
+    val consumption = remember(history, capacity) {
+        capacity?.let { history.estimatedConsumptionPer100Km(it) }
+    }
+    // A figure the owner never entered comes from the built-in table for the model.
+    val nominalHint = if (spec.tankCapacityLitres == null) {
+        capacity?.let { "the nominal ${it.label} for ${model ?: "this model"}" }
+    } else null
+    val missingSetupNote = when {
+        capacity == null ->
+            "Add the tank or battery capacity under Car → Car details to unlock automatic cost/100 km estimates."
+        spec.energyPricePerUnit == null && nominalHint != null ->
+            "Estimating with $nominalHint — add the fuel or energy price under Car → Car details for cost / 100 km."
+        spec.energyPricePerUnit == null ->
+            "Add the fuel or energy price under Car → Car details to unlock automatic cost/100 km estimates."
+        nominalHint != null ->
+            "Estimating with $nominalHint — change it under Car → Car details."
+        else -> null
     }
     val last30Km = remember(history) {
         history.distanceSince(System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000)
@@ -593,8 +619,9 @@ private fun RefuelCostCard(
             Spacer(Modifier.height(10.dp))
 
             if (consumption != null) {
+                val per100 = if (capacity?.unit == CapacityUnit.KWh) "kWh/100" else "l/100"
                 val stats = buildList {
-                    add(Stat("Consumption", String.format(Locale.ROOT, "%.1f", consumption), "l/100"))
+                    add(Stat("Consumption", String.format(Locale.ROOT, "%.1f", consumption), per100))
                     costPer100?.let { add(Stat("Cost / 100 km", String.format(Locale.ROOT, "%.0f", it), null)) }
                     monthlySpend?.let { add(Stat("30d spend", String.format(Locale.ROOT, "%.0f", it), null)) }
                 }
@@ -602,10 +629,8 @@ private fun RefuelCostCard(
                 Spacer(Modifier.height(10.dp))
                 Hairline()
                 Spacer(Modifier.height(8.dp))
-            } else if (spec.tankCapacityLitres == null || spec.energyPricePerUnit == null) {
-                CardNote(
-                    "Add tank/battery capacity & energy price under Car → Car details to unlock automatic cost/100 km estimates.",
-                )
+            } else if (missingSetupNote != null) {
+                CardNote(missingSetupNote)
                 Spacer(Modifier.height(10.dp))
             }
 
