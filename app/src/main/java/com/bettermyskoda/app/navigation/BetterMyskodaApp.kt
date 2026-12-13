@@ -1,5 +1,7 @@
 package com.bettermyskoda.app.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -186,6 +189,11 @@ fun BetterMyskodaApp(container: AppContainer, startVin: String? = null) {
                         defaultValue = ""
                     },
                 ),
+                // A swipe has already driven the old car off before navigating, so the screens swap
+                // instantly; the default crossfade would hide the fastest part of the arrival and
+                // add a visible pause between the two cars. Other entries keep the default.
+                enterTransition = { if (isSwipeEntry(targetState)) EnterTransition.None else null },
+                exitTransition = { if (isSwipeEntry(targetState)) ExitTransition.None else null },
             ) { backStackEntry ->
                 val vin = backStackEntry.arguments?.getString("vin").orEmpty()
                 val fromSwipe = backStackEntry.arguments?.getString("fromSwipe").orEmpty()
@@ -352,3 +360,9 @@ private fun FloatingTabItem(
         )
     }
 }
+
+/** True when [entry] is a vehicle screen reached by swiping the car away rather than by relying on
+ *  a navigation animation. */
+private fun isSwipeEntry(entry: NavBackStackEntry): Boolean =
+    entry.destination.route == ROUTE_VEHICLE &&
+        !entry.arguments?.getString("fromSwipe").isNullOrEmpty()

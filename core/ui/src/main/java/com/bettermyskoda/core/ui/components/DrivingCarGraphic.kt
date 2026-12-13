@@ -105,8 +105,18 @@ private fun carArtFile(context: Context, key: String, extension: String) =
 /** Leaving the screen: starts from rest and keeps picking up speed the whole way out. */
 private val accelerateEasing = CubicBezierEasing(0.4f, 0.0f, 1.0f, 1.0f)
 
-/** Arriving after a swipe: comes in fast and settles, the way a car rolls up and stops. */
-private val decelerateEasing = CubicBezierEasing(0.0f, 0.0f, 0.2f, 1.0f)
+/**
+ * Arriving after a swipe: already rolling at a calm pace and settling, the way a car rolls up and
+ * stops. Deliberately gentler than [departEasing], so the departure reads quicker to the eye than
+ * the car that follows it in.
+ */
+private val arriveEasing = CubicBezierEasing(0.3f, 0.4f, 0.3f, 1.0f)
+
+/**
+ * Leaving after a swipe: the flick already gave the car momentum, so it continues at that speed and
+ * keeps accelerating off the edge.
+ */
+private val departEasing = CubicBezierEasing(0.2f, 0.45f, 0.8f, 0.75f)
 
 /**
  * Loads [renderUrl] and saves the result, so the expensive part — cropping and wheel detection —
@@ -300,13 +310,12 @@ fun DrivingCarStage(
         // to stay out of the way of whatever comes next.
         val driveOutMs = ((driveOutDistPx / (speedPxPerSec * 7f)) * 1000f).roundToInt().coerceIn(220, 420)
         // Swipes use two ground speeds: the car rolls in over the short right-hand distance in
-        // 0.42 s and leaves 2.2x faster. That ratio is what makes the departure finish first in
-        // both directions, even though a car heading left has to clear 60% more ground than one
-        // arriving from the right: to the right only the nose has to clear the edge, to the left
-        // the whole body has to.
-        val arriveSpeedPxPerSec = driveInDistPx / 0.42f
-        val leaveSpeedPxPerSec = arriveSpeedPxPerSec * 2.2f
-        val arriveFromRightMs = 420
+        // 0.52 s and leaves ~2.6x faster, which is what separates them in the eye. Both directions
+        // share each speed, though they cover different distances: to the right only the nose has
+        // to clear the edge, to the left the whole body has to.
+        val arriveSpeedPxPerSec = driveInDistPx / 0.52f
+        val leaveSpeedPxPerSec = arriveSpeedPxPerSec * 2.6f
+        val arriveFromRightMs = ((driveInDistPx / arriveSpeedPxPerSec) * 1000f).roundToInt()
         val arriveFromLeftMs = ((driveOutDistPx / arriveSpeedPxPerSec) * 1000f).roundToInt()
         val leaveToRightMs = ((driveInDistPx / leaveSpeedPxPerSec) * 1000f).roundToInt()
         val leaveToLeftMs = ((driveOutDistPx / leaveSpeedPxPerSec) * 1000f).roundToInt()
@@ -332,13 +341,13 @@ fun DrivingCarStage(
                 CarEntrance.RollIn -> {
                     // The row kept moving left, so this car comes in from the right the same way.
                     travelProgress.snapTo(1f)
-                    travelProgress.animateTo(0f, tween(arriveFromRightMs, easing = decelerateEasing))
+                    travelProgress.animateTo(0f, tween(arriveFromRightMs, easing = arriveEasing))
                     latestOnEntrance()
                 }
                 CarEntrance.ReverseIn -> {
                     // The row moved right, so this car backs into frame from the left.
                     travelProgress.snapTo(-1f)
-                    travelProgress.animateTo(0f, tween(arriveFromLeftMs, easing = decelerateEasing))
+                    travelProgress.animateTo(0f, tween(arriveFromLeftMs, easing = arriveEasing))
                     latestOnEntrance()
                 }
             }
@@ -391,7 +400,7 @@ fun DrivingCarStage(
                                         targetValue = -1f,
                                         animationSpec = tween(
                                             durationMillis = leaveToLeftMs,
-                                            easing = accelerateEasing,
+                                            easing = departEasing,
                                         ),
                                     )
                                     latestOnNext?.invoke()
@@ -404,7 +413,7 @@ fun DrivingCarStage(
                                         targetValue = 1f,
                                         animationSpec = tween(
                                             durationMillis = leaveToRightMs,
-                                            easing = accelerateEasing,
+                                            easing = departEasing,
                                         ),
                                     )
                                     latestOnPrev?.invoke()
