@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bettermyskoda.core.model.VinValidator
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,12 +138,25 @@ fun OnboardingScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            val vinDetails = state.parsedVins.singleOrNull()?.let { VinValidator.decode(it) }
+            val vinLooksWrong = vinDetails == null &&
+                state.parsedVins.any { it.length >= 17 } &&
+                state.parsedVins.any { !VinValidator.isValid(it) }
             OutlinedTextField(
                 value = state.vinsText,
                 onValueChange = viewModel::onVinsChange,
                 label = { Text("Vehicle VIN(s)") },
                 placeholder = { Text("Comma or newline separated") },
-                supportingText = { Text("17 characters, e.g. TMBJJ9NY0P6012345 — shown in the MySkoda app under the car's details") },
+                isError = vinLooksWrong,
+                supportingText = {
+                    Text(
+                        when {
+                            vinDetails != null -> vinDetails.summary
+                            vinLooksWrong -> "Not a VIN — 17 characters, no I, O or Q"
+                            else -> "17 characters, e.g. TMBJJ9NY0P6012345 — shown in the MySkoda app under the car's details"
+                        },
+                    )
+                },
                 minLines = 2,
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth(),

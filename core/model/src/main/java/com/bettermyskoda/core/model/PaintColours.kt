@@ -35,7 +35,7 @@ private val skodaPaints = listOf(
     VehiclePaint("Emerald Green", 0x1A463A),
     VehiclePaint("Rallye Green", 0x6F9A2E),
     VehiclePaint("Velvet Red", 0x7C2030),
-    VehiclePaint("Corrida Red", 0xC8102E),
+    VehiclePaint("Tornado Red", 0xC4172B),
     VehiclePaint("Rio Red", 0xA2151E),
     VehiclePaint("Phoenix Orange", 0xC25A20),
     VehiclePaint("Ice Tea Beige", 0xC6B294),
@@ -45,13 +45,15 @@ private val skodaPaints = listOf(
 
 /**
  * Nearest known paint for a colour sampled from a render (0xRRGGBB), or null when it is too far
- * from anything in the table. Comparison happens in Lab with lightness discounted, because the
- * render shades the same paint from highlight to shadow. Whites, silvers, greys and blacks are
- * only compared with each other, so a dark grey is never named as a dark blue.
+ * from anything in the table. Comparison happens in Lab: lightness is discounted and the chroma
+ * slightly boosted, because a lit render shades one paint from highlight to shadow and loses
+ * saturation in the process. Whites, silvers, greys and blacks are only compared with each other,
+ * so a dark grey is never named a dark blue.
  */
 fun matchSkodaPaint(rgb: Int): VehiclePaint? {
-    val sample = rgb.toLab()
-    val sampleIsGrey = sample.chroma < 8.0
+    val raw = rgb.toLab()
+    val sampleIsGrey = raw.chroma < 8.0
+    val sample = if (sampleIsGrey) raw else Lab(raw.l, raw.a * 1.2, raw.b * 1.2)
     var best: VehiclePaint? = null
     var bestDistance = Double.MAX_VALUE
     for (paint in skodaPaints) {

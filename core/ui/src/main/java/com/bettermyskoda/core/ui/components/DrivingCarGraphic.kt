@@ -97,7 +97,7 @@ private val carArtCache = LruCache<String, LoadedCarArt>(6)
  * crop, the wheel detection or the stored fields change, so stale files are never paired with new
  * processing.
  */
-private const val CAR_ART_DIR = "car-art-v2"
+private const val CAR_ART_DIR = "car-art-v3"
 
 /**
  * Filename stem for [renderUrl]. Only the path is hashed, because tokens in the query string are
@@ -265,10 +265,14 @@ private class ColourBucket {
     }
 }
 
+/** Bands of luminance for neutral paint, so the lit part of the body can be averaged on its own. */
+private const val NEUTRAL_BANDS = 24
+
 /**
  * Body colour of a render as 0xRRGGBB: the most common strongly coloured tone, or the average
  * neutral tone for white, silver and black cars. Tyres, rims, glass and highlights are skipped, so
- * the result is the paint rather than the trim.
+ * the result is the paint rather than the trim. Neutral paint is averaged over the lit part of the
+ * body only, because shading drags a white car down into silver.
  */
 private fun sampleBodyColour(bitmap: Bitmap, wheels: List<NormalizedWheel>): Int? {
     val width = bitmap.width
@@ -277,7 +281,7 @@ private fun sampleBodyColour(bitmap: Bitmap, wheels: List<NormalizedWheel>): Int
     val step = max(1, width / 160)
     val aspect = width.toFloat() / height
     val hueBuckets = Array(24) { ColourBucket() }
-    val neutral = ColourBucket()
+    val neutralBands = Array(NEUTRAL_BANDS) { ColourBucket() }
     val hsv = FloatArray(3)
     var considered = 0
     var coloured = 0
@@ -303,11 +307,12 @@ private fun sampleBodyColour(bitmap: Bitmap, wheels: List<NormalizedWheel>): Int
                         bucket.green += green
                         bucket.blue += blue
                         coloured++
-                    } else if (saturation < 0.18f && value <= 0.96f) {
-                        neutral.count++
-                        neutral.red += red
-                        neutral.green += green
-                        neutral.blue += blue
+                    } else if (saturation < 0.18f && value in 0.12f..0.96f) {
+                        val bucket = neutralBands[(value * NEUTRAL_BANDS).toInt().coerceIn(0, NEUTRAL_BANDS - 1)]
+                        bucket.count++
+                        bucket.red += red
+                        bucket.green += green
+                        bucket.blue += blue
                     }
                 }
             }
@@ -332,7 +337,18 @@ private fun sampleBodyColour(bitmap: Bitmap, wheels: List<NormalizedWheel>): Int
         for (offset in -1..1) sum.add(hueBuckets[(bestHue + offset + 24) % 24])
         return sum.averageRgb()
     }
-    return neutral.averageRgb()
+    val neutralCount = neutralBands.sumOf { it.count }
+    if (neutralCount == 0) return null
+    val wanted = (neutralCount * 0.4).toInt().coerceAtLeast(1)
+    var kept = 0
+    var first = NEUTRAL_BANDS - 1
+    while (first > 0 && kept < wanted) {
+        kept += neutralBands[first].count
+        if (kept < wanted) first--
+    }
+    val lit = ColourBucket()
+    for (band in first until NEUTRAL_BANDS) lit.add(neutralBands[band])
+    return lit.averageRgb()
 }
 
 private fun insideWheel(

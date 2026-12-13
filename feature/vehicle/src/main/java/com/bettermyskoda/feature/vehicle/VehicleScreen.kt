@@ -83,6 +83,7 @@ import com.bettermyskoda.core.model.VehicleOperation
 import com.bettermyskoda.core.model.VehicleError
 import com.bettermyskoda.core.model.VehicleSpec
 import com.bettermyskoda.core.model.VehicleState
+import com.bettermyskoda.core.model.VinValidator
 import com.bettermyskoda.core.model.burnsFuel
 import com.bettermyskoda.core.model.dailyDistances
 import com.bettermyskoda.core.model.estimatedConsumptionPer100Km
@@ -655,6 +656,10 @@ private fun CarDetailsSection(
         // From the API
         KV("Name / model", v.name)
         KV("VIN", v.vin)
+        // Decoded from the VIN itself — the API does not publish either.
+        val vin = remember(v.vin) { VinValidator.decode(v.vin) }
+        vin?.modelYear?.let { KV("Model year", it.toString()) }
+        vin?.plant?.let { KV("Built in", it) }
         KV("Number plate", v.licensePlate)
         KV("Mileage", v.odometer?.mileageInKm?.let { "$it km" })
         KV("Car type", v.fuelStatus?.carType)
