@@ -3,6 +3,7 @@ package com.bettermyskoda.core.ui.components
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -55,7 +56,10 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.bettermyskoda.core.model.VehiclePaint
+import com.bettermyskoda.core.model.matchSkodaPaint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -81,6 +85,8 @@ private data class NormalizedWheel(
 private data class LoadedCarArt(
     val image: ImageBitmap,
     val wheels: List<NormalizedWheel>,
+    /** Body colour sampled from the render, 0xRRGGBB. */
+    val colour: Int?,
 )
 
 /** Bounded in-memory LRU cache of cropped car renders + detected wheel circles keyed by renderUrl. */
@@ -88,9 +94,10 @@ private val carArtCache = LruCache<String, LoadedCarArt>(6)
 
 /**
  * Folder for renders processed in an earlier run. The suffix is a format version: bump it when the
- * crop or the wheel detection changes, so stale files are never paired with new processing.
+ * crop, the wheel detection or the stored fields change, so stale files are never paired with new
+ * processing.
  */
-private const val CAR_ART_DIR = "car-art-v1"
+private const val CAR_ART_DIR = "car-art-v2"
 
 /**
  * Filename stem for [renderUrl]. Only the path is hashed, because tokens in the query string are
@@ -148,9 +155,11 @@ private suspend fun fetchCarArt(
     if (result is SuccessResult) {
         val rawBmp = result.image.toBitmap()
         val cropped = cropTransparentPadding(rawBmp)
+        val wheels = detectWheelCircles(cropped)
         LoadedCarArt(
             image = cropped.asImageBitmap(),
-            wheels = detectWheelCircles(cropped),
+            wheels = wheels,
+            colour = sampleBodyColour(cropped, wheels),
         )
     } else {
         null
@@ -171,7 +180,12 @@ private suspend fun readSavedCarArt(context: Context, key: String): LoadedCarArt
                     val (cx, cy, radius) = line.split(',').map { it.toFloat() }
                     NormalizedWheel(cx, cy, radius)
                 }
-            LoadedCarArt(bitmap.asImageBitmap(), circles)
+            val colour = carArtFile(context, key, "colour")
+                .takeIf { it.exists() }
+                ?.readText()
+                ?.trim()
+                ?.toIntOrNull(16)
+            LoadedCarArt(bitmap.asImageBitmap(), circles, colour)
         }.getOrNull()
     }
 
@@ -187,6 +201,7 @@ private suspend fun saveCarArt(context: Context, key: String, art: LoadedCarArt)
                     "${wheel.cxFraction},${wheel.cyFraction},${wheel.radiusHeightFraction}"
                 },
             )
+            art.colour?.let { File(dir, "$key.colour").writeText("%06X".format(it)) }
         }
     }
 }
@@ -203,6 +218,133 @@ suspend fun preloadCarArt(renderUrl: String?, context: Context, imageLoader: Ima
 
 /** True once [renderUrl]'s art is ready to draw, so a caller can wait instead of loading it twice. */
 fun isCarArtReady(renderUrl: String?): Boolean = renderUrl != null && carArtCache[renderUrl] != null
+
+/**
+ * Paint named from the colour sampled off [renderUrl]'s render, or null while the art has not been
+ * processed. Waits a few seconds for the stage to finish its crop, so a caller that composes before
+ * the render is ready still gets an answer instead of an empty row.
+ */
+suspend fun sampledCarPaint(context: Context, renderUrl: String?): VehiclePaint? {
+    if (renderUrl.isNullOrBlank()) return null
+    val key = carArtKey(renderUrl)
+    repeat(24) {
+        val colour = carArtCache[renderUrl]?.colour ?: readSavedColour(context, key)
+        colour?.let { return matchSkodaPaint(it) }
+        delay(150)
+    }
+    return null
+}
+
+private suspend fun readSavedColour(context: Context, key: String): Int? = withContext(Dispatchers.IO) {
+    runCatching {
+        val file = carArtFile(context, key, "colour")
+        if (file.exists()) file.readText().trim().toIntOrNull(16) else null
+    }.getOrNull()
+}
+
+/** Running sums for one colour bucket, so a bucket needs no per-pixel list. */
+private class ColourBucket {
+    var count = 0
+    var red = 0L
+    var green = 0L
+    var blue = 0L
+
+    fun add(other: ColourBucket) {
+        count += other.count
+        red += other.red
+        green += other.green
+        blue += other.blue
+    }
+
+    fun averageRgb(): Int? {
+        if (count == 0) return null
+        val r = (red / count).toInt()
+        val g = (green / count).toInt()
+        val b = (blue / count).toInt()
+        return (r shl 16) or (g shl 8) or b
+    }
+}
+
+/**
+ * Body colour of a render as 0xRRGGBB: the most common strongly coloured tone, or the average
+ * neutral tone for white, silver and black cars. Tyres, rims, glass and highlights are skipped, so
+ * the result is the paint rather than the trim.
+ */
+private fun sampleBodyColour(bitmap: Bitmap, wheels: List<NormalizedWheel>): Int? {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width < 16 || height < 16) return null
+    val step = max(1, width / 160)
+    val aspect = width.toFloat() / height
+    val hueBuckets = Array(24) { ColourBucket() }
+    val neutral = ColourBucket()
+    val hsv = FloatArray(3)
+    var considered = 0
+    var coloured = 0
+    var y = 0
+    while (y < height) {
+        var x = 0
+        while (x < width) {
+            val pixel = bitmap.getPixel(x, y)
+            val alpha = (pixel ushr 24) and 0xFF
+            if (alpha > 200 && !insideWheel(wheels, x.toFloat() / width, y.toFloat() / height, aspect)) {
+                val red = (pixel shr 16) and 0xFF
+                val green = (pixel shr 8) and 0xFF
+                val blue = pixel and 0xFF
+                Color.RGBToHSV(red, green, blue, hsv)
+                val value = hsv[2]
+                val saturation = hsv[1]
+                if (value > 0.10f) {
+                    considered++
+                    if (saturation >= 0.18f && value <= 0.97f) {
+                        val bucket = hueBuckets[(hsv[0] / 15f).toInt().coerceIn(0, 23)]
+                        bucket.count++
+                        bucket.red += red
+                        bucket.green += green
+                        bucket.blue += blue
+                        coloured++
+                    } else if (saturation < 0.18f && value <= 0.96f) {
+                        neutral.count++
+                        neutral.red += red
+                        neutral.green += green
+                        neutral.blue += blue
+                    }
+                }
+            }
+            x += step
+        }
+        y += step
+    }
+    if (considered == 0) return null
+    if (coloured >= considered * 0.12) {
+        // Score over neighbouring bins too, so a red sitting near 355° is not split in half.
+        var bestHue = 0
+        var bestScore = -1
+        for (hue in 0 until 24) {
+            val score = hueBuckets[(hue + 23) % 24].count + hueBuckets[hue].count +
+                hueBuckets[(hue + 1) % 24].count
+            if (score > bestScore) {
+                bestScore = score
+                bestHue = hue
+            }
+        }
+        val sum = ColourBucket()
+        for (offset in -1..1) sum.add(hueBuckets[(bestHue + offset + 24) % 24])
+        return sum.averageRgb()
+    }
+    return neutral.averageRgb()
+}
+
+private fun insideWheel(
+    wheels: List<NormalizedWheel>,
+    x: Float,
+    y: Float,
+    aspect: Float,
+): Boolean = wheels.any { wheel ->
+    val dx = (x - wheel.cxFraction) * aspect
+    val dy = y - wheel.cyFraction
+    hypot(dx, dy) < wheel.radiusHeightFraction * 1.25f
+}
 
 /** How the car arrives on the stage when it first appears. */
 enum class CarEntrance {

@@ -23,7 +23,8 @@ import com.bettermyskoda.core.model.VehicleSpec
 /**
  * Editor for the details the public API does not expose. Everything is optional; the
  * capacity only feeds the local consumption estimate, and leaving it blank keeps the
- * built-in figure for the model ([defaultCapacity]).
+ * built-in figure for the model ([defaultCapacity]). The colour named in [detectedColour] was
+ * sampled from the render and is only offered as a hint.
  */
 @Composable
 fun SpecDialog(
@@ -31,6 +32,7 @@ fun SpecDialog(
     onDismiss: () -> Unit,
     onSave: (VehicleSpec) -> Unit,
     defaultCapacity: VehicleCapacity? = null,
+    detectedColour: String? = null,
 ) {
     var trim by remember(spec) { mutableStateOf(spec.trim.orEmpty()) }
     var engine by remember(spec) { mutableStateOf(spec.engine.orEmpty()) }
@@ -74,6 +76,8 @@ fun SpecDialog(
                     value = colour,
                     onValueChange = { colour = it },
                     label = { Text("Colour") },
+                    placeholder = { Text(detectedColour ?: "e.g. Graphite Grey") },
+                    supportingText = detectedColour?.let { name -> { Text("$name read from the car image") } },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

@@ -300,3 +300,27 @@ fun CardNote(text: String, modifier: Modifier = Modifier) {
         modifier = modifier,
     )
 }
+
+/**
+ * Closing remark under a card's values. A hairline and a gap separate it from the data, and the
+ * smallest type keeps it from reading as one more row or competing with the numbers above it.
+ *
+ * @param divider false for a remark that already sits outside a card, where a rule would read as
+ *   part of the page instead of closing the block.
+ */
+@Composable
+fun Footnote(text: String, modifier: Modifier = Modifier, divider: Boolean = true) {
+    Column(modifier.fillMaxWidth()) {
+        if (divider) {
+            Hairline(Modifier.padding(top = 14.dp))
+        }
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            fontWeight = FontWeight.Normal,
+            lineHeight = 14.sp,
+            modifier = Modifier.padding(top = if (divider) 8.dp else 0.dp),
+        )
+    }
+}

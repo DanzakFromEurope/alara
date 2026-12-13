@@ -2,6 +2,7 @@ package com.bettermyskoda.feature.vehicle
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +62,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -74,6 +77,7 @@ import com.bettermyskoda.core.common.formatEpochMs
 import com.bettermyskoda.core.model.CachedVehicle
 import com.bettermyskoda.core.model.CapacityUnit
 import com.bettermyskoda.core.model.VehicleCapacity
+import com.bettermyskoda.core.model.VehiclePaint
 import com.bettermyskoda.core.model.VehicleCommand
 import com.bettermyskoda.core.model.VehicleOperation
 import com.bettermyskoda.core.model.VehicleError
@@ -90,6 +94,7 @@ import com.bettermyskoda.core.ui.components.ChargingProgressGauge
 import com.bettermyskoda.core.ui.components.ClimateThermalVisual
 import com.bettermyskoda.core.ui.components.DrivingCarStage
 import com.bettermyskoda.core.ui.components.EnergyLevelBar
+import com.bettermyskoda.core.ui.components.Footnote
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.HeroPanel
 import com.bettermyskoda.core.ui.components.MicroLabel
@@ -97,6 +102,7 @@ import com.bettermyskoda.core.ui.components.Stat
 import com.bettermyskoda.core.ui.components.StatStrip
 import com.bettermyskoda.core.ui.components.StatusTone
 import com.bettermyskoda.core.ui.components.VehicleStatusDiagram
+import com.bettermyskoda.core.ui.components.sampledCarPaint
 import java.time.Instant
 import kotlin.math.roundToInt
 import java.time.ZoneId
@@ -125,6 +131,12 @@ fun VehicleScreen(
     // Lives above the LazyColumn so the drive-in is not replayed when the car stage is
     // disposed by scrolling down and then composed again on the way back up.
     var carDroveIn by remember { mutableStateOf(false) }
+    // The API has no paint colour, so it is sampled off the render; null until the art is processed.
+    val context = LocalContext.current
+    var paint by remember(vehicle?.renderUrl) { mutableStateOf<VehiclePaint?>(null) }
+    LaunchedEffect(vehicle?.renderUrl) {
+        paint = sampledCarPaint(context, vehicle?.renderUrl)
+    }
 
     // If the car stage is not currently composed (still loading or scrolled off-screen),
     // finish the exit immediately so tab switching never stalls.
@@ -247,6 +259,7 @@ fun VehicleScreen(
                         CarDetailsSection(
                             v = v,
                             spec = state.spec,
+                            paint = paint,
                             onEditSpec = { showSpecDialog = true },
                         )
                     }
@@ -296,6 +309,7 @@ fun VehicleScreen(
             SpecDialog(
                 spec = state.spec,
                 defaultCapacity = resolveCapacity(vehicle?.name, null, vehicle?.burnsFuel ?: false),
+                detectedColour = paint?.name,
                 onDismiss = { showSpecDialog = false },
                 onSave = {
                     showSpecDialog = false
@@ -425,6 +439,40 @@ private fun KV(label: String, value: String?) {
             modifier = Modifier.weight(1f),
             textAlign = TextAlign.End,
         )
+    }
+}
+
+/** Like [KV], with a paint chip in front of a colour sampled or matched from the render. */
+@Composable
+private fun KVColour(label: String, value: String?, swatch: Int?) {
+    if (value == null) return
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (swatch != null) {
+                Box(
+                    Modifier
+                        .size(11.dp)
+                        .clip(CircleShape)
+                        .background(Color(swatch or 0xFF000000.toInt()))
+                        .border(1.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f), CircleShape),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+        }
     }
 }
 
@@ -580,10 +628,8 @@ private fun DrivingDataSection(
             consumption?.let { "%.1f $unit/100 km".format(it) },
         )
         KV("Tracked since", history.firstOrNull()?.ts?.let { formatEpochMs(it, "d MMM yyyy HH:mm") })
-        Text(
+        Footnote(
             "Reconstructed locally from odometer readings (${history.size} samples) — the API has no trip data.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -593,6 +639,7 @@ private fun DrivingDataSection(
 private fun CarDetailsSection(
     v: VehicleState,
     spec: VehicleSpec,
+    paint: VehiclePaint?,
     onEditSpec: () -> Unit,
 ) {
     SectionCard(
@@ -622,11 +669,18 @@ private fun CarDetailsSection(
             "Tank / battery",
             capacity?.let { "${it.label}${if (spec.tankCapacityLitres == null) " (nominal)" else ""}" },
         )
+        KVColour(
+            label = "Colour",
+            value = spec.colour ?: paint?.name?.let { "$it (from image)" },
+            swatch = if (spec.colour == null) paint?.hex else null,
+        )
         if (spec.isEmpty) {
-            Text(
-                "Trim, colour and dimensions aren't in the API — tap the pencil to add them.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Footnote(
+                if (spec.colour == null && paint != null) {
+                    "Trim and dimensions aren't in the API — tap the pencil to add them."
+                } else {
+                    "Trim, colour and dimensions aren't in the API — tap the pencil to add them."
+                },
             )
         }
     }

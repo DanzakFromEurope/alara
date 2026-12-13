@@ -68,6 +68,7 @@ import com.bettermyskoda.core.model.refuelEvents
 import com.bettermyskoda.core.model.resolveCapacity
 import com.bettermyskoda.core.model.tripJournal
 import com.bettermyskoda.core.ui.components.CardNote
+import com.bettermyskoda.core.ui.components.Footnote
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.HeroPanel
 import com.bettermyskoda.core.ui.components.MicroLabel
@@ -246,9 +247,10 @@ fun MetricsScreen(
                     )
                 }
                 item {
-                    CardNote(
+                    Footnote(
                         "Snapshot taken ${cached?.state?.fetchedAtEpochMs?.let { formatEpochMs(it, "d MMM HH:mm") } ?: "—"}",
-                        Modifier.padding(horizontal = 22.dp),
+                        divider = false,
+                        modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 26.dp),
                     )
                 }
             }
