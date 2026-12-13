@@ -81,6 +81,7 @@ import com.bettermyskoda.core.model.dailyDistances
 import com.bettermyskoda.core.model.estimatedConsumptionPer100Km
 import com.bettermyskoda.core.model.distanceSince
 import com.bettermyskoda.core.ui.components.CardNote
+import com.bettermyskoda.core.ui.components.CarEntrance
 import com.bettermyskoda.core.ui.components.ChargingProgressGauge
 import com.bettermyskoda.core.ui.components.ClimateThermalVisual
 import com.bettermyskoda.core.ui.components.DrivingCarStage
@@ -105,6 +106,7 @@ fun VehicleScreen(
     viewModel: VehicleViewModel = viewModel(),
     exitRequested: Boolean = false,
     onExitAnimationFinished: () -> Unit = {},
+    entrance: CarEntrance = CarEntrance.DriveIn,
     carCount: Int = 1,
     currentCarIndex: Int = 0,
     onSwipeNextCar: (() -> Unit)? = null,
@@ -116,6 +118,9 @@ fun VehicleScreen(
     val listState = rememberLazyListState()
     var activeDialog by remember { mutableStateOf<CommandDialog?>(null) }
     var showSpecDialog by remember { mutableStateOf(false) }
+    // Lives above the LazyColumn so the drive-in is not replayed when the car stage is
+    // disposed by scrolling down and then composed again on the way back up.
+    var carDroveIn by remember { mutableStateOf(false) }
 
     // If the car stage is not currently composed (still loading or scrolled off-screen),
     // finish the exit immediately so tab switching never stalls.
@@ -165,6 +170,8 @@ fun VehicleScreen(
                         imageLoader = imageLoader,
                         exitRequested = exitRequested,
                         onExitAnimationFinished = onExitAnimationFinished,
+                        entrance = if (carDroveIn) CarEntrance.Parked else entrance,
+                        onEntranceFinished = { carDroveIn = true },
                         carCount = carCount,
                         currentCarIndex = currentCarIndex,
                         onSwipeNextCar = onSwipeNextCar,

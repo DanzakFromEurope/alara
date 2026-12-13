@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -44,12 +45,16 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.bettermyskoda.app.AppContainer
+import com.bettermyskoda.core.ui.components.CarEntrance
+import com.bettermyskoda.core.ui.components.isCarArtReady
+import com.bettermyskoda.core.ui.components.preloadCarArt
 import com.bettermyskoda.feature.garage.GarageScreen
 import com.bettermyskoda.feature.garage.GarageViewModelFactory
 import com.bettermyskoda.feature.onboarding.OnboardingScreen
 import com.bettermyskoda.feature.onboarding.OnboardingViewModelFactory
 import com.bettermyskoda.feature.vehicle.VehicleScreen
 import com.bettermyskoda.feature.vehicle.VehicleViewModelFactory
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -61,7 +66,7 @@ private const val ROUTE_ONBOARDING = "onboarding"
 private const val ROUTE_VEHICLE = "vehicle/{vin}?fromSwipe={fromSwipe}"
 
 @Composable
-fun BetterMyskodaApp(container: AppContainer) {
+fun BetterMyskodaApp(container: AppContainer, startVin: String? = null) {
     val navController = rememberNavController()
     val currentRoute by navController.currentBackStackEntryAsState()
     val route = currentRoute?.destination?.route
@@ -72,12 +77,15 @@ fun BetterMyskodaApp(container: AppContainer) {
 
     // Car is the main screen: start there when there is one, otherwise fall back to the
     // garage. Resolved before the NavHost composes so the garage never loads (and fetches)
-    // just to be replaced.
+    // just to be replaced. A widget card tap names the car to start on.
     var startDestination by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(startVin) {
         if (startDestination != null) return@LaunchedEffect
         val accounts = container.vehicleRepository.accounts.first()
-        val lastVin = container.vehicleRepository.lastVehicleVin.first()
+        val lastVin = startVin ?: container.vehicleRepository.lastVehicleVin.first()
+        if (startVin != null && accounts.any { startVin in it.vehicleVins }) {
+            container.vehicleRepository.setLastVehicleVin(startVin)
+        }
         startDestination = if (lastVin != null && accounts.any { lastVin in it.vehicleVins }) {
             "vehicle/$lastVin"
         } else {
@@ -173,17 +181,39 @@ fun BetterMyskodaApp(container: AppContainer) {
                 arguments = listOf(
                     navArgument("vin") { type = NavType.StringType },
                     navArgument("fromSwipe") {
-                        type = NavType.BoolType
-                        defaultValue = false
+                        // "next" / "prev" when the car was swiped away; empty for a plain entry.
+                        type = NavType.StringType
+                        defaultValue = ""
                     },
                 ),
             ) { backStackEntry ->
                 val vin = backStackEntry.arguments?.getString("vin").orEmpty()
-                val fromSwipe = backStackEntry.arguments?.getBoolean("fromSwipe") ?: false
+                val fromSwipe = backStackEntry.arguments?.getString("fromSwipe").orEmpty()
                 LaunchedEffect(vin) {
                     if (vin.isNotBlank()) container.vehicleRepository.setLastVehicleVin(vin)
                 }
                 val currentIndex = allVins.indexOf(vin).coerceAtLeast(0)
+                // Warm the renders of both neighbours while this car is on screen, so whichever
+                // way the user swipes next the art is already there when the car comes in.
+                val preloadContext = LocalContext.current
+                LaunchedEffect(vin, allVins) {
+                    if (allVins.size < 2) return@LaunchedEffect
+                    suspend fun renderUrlOf(targetVin: String): String? =
+                        container.vehicleRepository.cachedVehicle(targetVin).first()?.state?.renderUrl
+                    val currentRenderUrl = renderUrlOf(vin) ?: return@LaunchedEffect
+                    val neighbourUrls = listOf(
+                        allVins[(currentIndex + 1) % allVins.size],
+                        allVins[(currentIndex - 1 + allVins.size) % allVins.size],
+                    ).distinct().mapNotNull { renderUrlOf(it) }
+                    // The car on stage loads first: cropping and wheel detection are heavy, and
+                    // the visible art should not compete with work nobody is looking at yet.
+                    var waitedMs = 0
+                    while (!isCarArtReady(currentRenderUrl) && waitedMs < 3000) {
+                        delay(100)
+                        waitedMs += 100
+                    }
+                    neighbourUrls.forEach { preloadCarArt(it, preloadContext, container.imageLoader) }
+                }
                 VehicleScreen(
                     vin = vin,
                     imageLoader = container.imageLoader,
@@ -191,7 +221,7 @@ fun BetterMyskodaApp(container: AppContainer) {
                         factory = VehicleViewModelFactory(
                             repository = container.vehicleRepository,
                             vin = vin,
-                            refreshOnlyIfStale = fromSwipe,
+                            refreshOnlyIfStale = fromSwipe.isNotEmpty(),
                         ),
                     ),
                     exitRequested = pendingTabRoute != null,
@@ -203,17 +233,24 @@ fun BetterMyskodaApp(container: AppContainer) {
                         }
                     },
                     carCount = allVins.size,
+                    // A swipe keeps the row moving the way the finger went: the next car rolls in
+                    // from the right, the previous one reverses in from the left.
+                    entrance = when (fromSwipe) {
+                        "next" -> CarEntrance.RollIn
+                        "prev" -> CarEntrance.ReverseIn
+                        else -> CarEntrance.DriveIn
+                    },
                     currentCarIndex = currentIndex,
                     onSwipeNextCar = if (allVins.size > 1) {
                         {
                             val nextVin = allVins[(currentIndex + 1) % allVins.size]
-                            performNavigateTab("vehicle/$nextVin?fromSwipe=true")
+                            performNavigateTab("vehicle/$nextVin?fromSwipe=next")
                         }
                     } else null,
                     onSwipePreviousCar = if (allVins.size > 1) {
                         {
                             val prevVin = allVins[(currentIndex - 1 + allVins.size) % allVins.size]
-                            performNavigateTab("vehicle/$prevVin?fromSwipe=true")
+                            performNavigateTab("vehicle/$prevVin?fromSwipe=prev")
                         }
                     } else null,
                 )

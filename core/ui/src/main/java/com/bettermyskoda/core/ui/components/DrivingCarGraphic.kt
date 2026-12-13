@@ -1,5 +1,6 @@
 package com.bettermyskoda.core.ui.components
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.animation.core.Animatable
@@ -81,12 +82,74 @@ private data class LoadedCarArt(
 /** Bounded in-memory LRU cache of cropped car renders + detected wheel circles keyed by renderUrl. */
 private val carArtCache = LruCache<String, LoadedCarArt>(6)
 
+/** Leaving the screen: starts from rest and keeps picking up speed the whole way out. */
+private val accelerateEasing = CubicBezierEasing(0.4f, 0.0f, 1.0f, 1.0f)
+
+/** Arriving after a swipe: comes in fast and settles, the way a car rolls up and stops. */
+private val decelerateEasing = CubicBezierEasing(0.0f, 0.0f, 0.2f, 1.0f)
+
+/** Loads [renderUrl], crops the empty padding around the car and detects its wheels. */
+private suspend fun loadCarArt(
+    context: Context,
+    imageLoader: ImageLoader,
+    renderUrl: String,
+): LoadedCarArt? = withContext(Dispatchers.Default) {
+    val request = ImageRequest.Builder(context)
+        .data(renderUrl)
+        .allowHardware(false)
+        .build()
+    val result = imageLoader.execute(request)
+    if (result is SuccessResult) {
+        val rawBmp = result.image.toBitmap()
+        val cropped = cropTransparentPadding(rawBmp)
+        LoadedCarArt(
+            image = cropped.asImageBitmap(),
+            wheels = detectWheelCircles(cropped),
+        )
+    } else {
+        null
+    }
+}
+
+/**
+ * Warms the art cache for a car that is about to be swiped in, so its entrance starts with the art
+ * already on stage instead of holding the stage while the render downloads.
+ */
+suspend fun preloadCarArt(renderUrl: String?, context: Context, imageLoader: ImageLoader) {
+    if (renderUrl.isNullOrBlank() || carArtCache[renderUrl] != null) return
+    val loaded = loadCarArt(context, imageLoader, renderUrl) ?: return
+    carArtCache.put(renderUrl, loaded)
+}
+
+/** True once [renderUrl]'s art is ready to draw, so a caller can wait instead of loading it twice. */
+fun isCarArtReady(renderUrl: String?): Boolean = renderUrl != null && carArtCache[renderUrl] != null
+
+/** How the car arrives on the stage when it first appears. */
+enum class CarEntrance {
+    /** Cold entry: rolls in from the right edge and brakes to a stop. */
+    DriveIn,
+
+    /** Swiped to the next car, so the row kept moving left: this car rolls in from the right. */
+    RollIn,
+
+    /** Swiped to the previous car, so the row moved right: this car reverses in from the left. */
+    ReverseIn,
+
+    /** Already on stage (e.g. the stage was re-composed by scrolling back to the top). */
+    Parked,
+}
+
 /**
  * Top-of-screen car stage inspired by the official MySkoda app:
  * - Drives in from the right edge and brakes to a stop ~2/3 across from the right.
  * - Spins the car's actual wheels in sync with horizontal travel (zero slip).
- * - When [exitRequested] becomes true, accelerates off the left edge and calls
+ * - When [exitRequested] becomes true, sprints off the left edge and calls
  *   [onExitAnimationFinished] so the caller can switch tabs.
+ *
+ * @param entrance where the car comes from when the stage appears; [CarEntrance.Parked] places
+ *   it at rest instead, so a stage that was disposed and re-composed (scrolling back to the top)
+ *   does not replay the entrance.
+ * @param onEntranceFinished called once the entrance has finished, so the caller can remember it.
  */
 @Composable
 fun DrivingCarStage(
@@ -95,6 +158,8 @@ fun DrivingCarStage(
     exitRequested: Boolean,
     onExitAnimationFinished: () -> Unit,
     modifier: Modifier = Modifier,
+    entrance: CarEntrance = CarEntrance.DriveIn,
+    onEntranceFinished: () -> Unit = {},
     carCount: Int = 1,
     currentCarIndex: Int = 0,
     onSwipeNextCar: (() -> Unit)? = null,
@@ -104,40 +169,31 @@ fun DrivingCarStage(
     var carArt by remember(renderUrl) {
         mutableStateOf<LoadedCarArt?>(renderUrl?.let { carArtCache[it] })
     }
+    // True once the load attempt is over, whether it produced art or not.
+    var artSettled by remember(renderUrl) { mutableStateOf(false) }
 
     LaunchedEffect(renderUrl, imageLoader) {
+        artSettled = false
         if (renderUrl.isNullOrBlank()) {
             carArt = null
+            artSettled = true
             return@LaunchedEffect
         }
         carArtCache[renderUrl]?.let { cached ->
             carArt = cached
+            artSettled = true
             return@LaunchedEffect
         }
-        val loaded = withContext(Dispatchers.Default) {
-            val request = ImageRequest.Builder(context)
-                .data(renderUrl)
-                .allowHardware(false)
-                .build()
-            val result = imageLoader.execute(request)
-            if (result is SuccessResult) {
-                val rawBmp = result.image.toBitmap()
-                val cropped = cropTransparentPadding(rawBmp)
-                LoadedCarArt(
-                    image = cropped.asImageBitmap(),
-                    wheels = detectWheelCircles(cropped),
-                )
-            } else {
-                null
-            }
-        }
+        val loaded = loadCarArt(context, imageLoader, renderUrl)
         if (loaded != null) {
             carArtCache.put(renderUrl, loaded)
         }
         carArt = loaded
+        artSettled = true
     }
 
     val latestOnExit by rememberUpdatedState(onExitAnimationFinished)
+    val latestOnEntrance by rememberUpdatedState(onEntranceFinished)
     val latestOnNext by rememberUpdatedState(onSwipeNextCar)
     val latestOnPrev by rememberUpdatedState(onSwipePreviousCar)
     val fallbackTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
@@ -170,28 +226,57 @@ fun DrivingCarStage(
         val driveInDistPx = approxDrawW * (2f / 3f + 0.05f)
         val driveOutDistPx = stageWidthPx + approxDrawW * (1.05f - 2f / 3f)
         val driveInMs = ((driveInDistPx / speedPxPerSec) * 1000f).roundToInt().coerceIn(900, 2600)
-        val driveOutMs = ((driveOutDistPx / speedPxPerSec) * 1000f).roundToInt().coerceIn(900, 3200)
+        // Leaving covers more ground than arriving, so it needs its own (much higher) speed
+        // to stay out of the way of whatever comes next.
+        val driveOutMs = ((driveOutDistPx / (speedPxPerSec * 7f)) * 1000f).roundToInt().coerceIn(220, 420)
+        // Swipes run at one ground speed in both directions, so a car leaving and the next one
+        // arriving look alike: to the right only the nose has to clear the edge, to the left the
+        // whole body has to, which takes proportionally longer rather than going faster.
+        val toRightEdgeMs = driveOutMs
+        val swipeSpeedPxPerSec = driveInDistPx / (toRightEdgeMs / 1000f)
+        val toLeftEdgeMs = ((driveOutDistPx / swipeSpeedPxPerSec) * 1000f).roundToInt()
 
-        // Drive-in animation when the stage first appears (steady natural roll to a gentle stop).
-        LaunchedEffect(Unit) {
-            travelProgress.snapTo(1f)
-            travelProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(
-                    durationMillis = driveInMs,
-                    easing = CubicBezierEasing(0.22f, 0.78f, 0.36f, 1.0f),
-                ),
-            )
+        // Entrance when the stage first appears. Waits for the art: otherwise the animation
+        // plays behind the placeholder and the car pops into its resting spot at the end.
+        LaunchedEffect(carArt != null) {
+            if (carArt == null) return@LaunchedEffect
+            when (entrance) {
+                CarEntrance.Parked -> travelProgress.snapTo(0f)
+                CarEntrance.DriveIn -> {
+                    // Steady natural roll to a gentle stop.
+                    travelProgress.snapTo(1f)
+                    travelProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(
+                            durationMillis = driveInMs,
+                            easing = CubicBezierEasing(0.22f, 0.78f, 0.36f, 1.0f),
+                        ),
+                    )
+                    latestOnEntrance()
+                }
+                CarEntrance.RollIn -> {
+                    // The row kept moving left, so this car comes in from the right the same way.
+                    travelProgress.snapTo(1f)
+                    travelProgress.animateTo(0f, tween(toRightEdgeMs, easing = decelerateEasing))
+                    latestOnEntrance()
+                }
+                CarEntrance.ReverseIn -> {
+                    // The row moved right, so this car backs into frame from the left.
+                    travelProgress.snapTo(-1f)
+                    travelProgress.animateTo(0f, tween(toLeftEdgeMs, easing = decelerateEasing))
+                    latestOnEntrance()
+                }
+            }
         }
 
-        // Drive-off animation before switching away from the Car tab (same speed as drive-in).
+        // Drive-off animation before switching away from the Car tab.
         LaunchedEffect(exitRequested) {
             if (exitRequested && !isSwipingOut) {
                 travelProgress.animateTo(
                     targetValue = -1f,
                     animationSpec = tween(
                         durationMillis = driveOutMs,
-                        easing = CubicBezierEasing(0.36f, 0.0f, 0.78f, 0.22f),
+                        easing = accelerateEasing,
                     ),
                 )
                 latestOnExit()
@@ -206,7 +291,11 @@ fun DrivingCarStage(
                     onHorizontalDrag = { _, dragAmount ->
                         if (isSwipingOut || exitRequested) return@detectHorizontalDragGestures
                         totalDragPx += dragAmount
-                        val deltaProgress = (dragAmount / driveInDistPx)
+                        // Follow the finger 1:1 — a step to the left spans more pixels per
+                        // unit of progress than a step to the right, since the whole body
+                        // has to clear the edge there.
+                        val dragDistPx = if (dragAmount < 0f) driveOutDistPx else driveInDistPx
+                        val deltaProgress = (dragAmount / dragDistPx)
                         scope.launch {
                             travelProgress.snapTo((travelProgress.value + deltaProgress).coerceIn(-0.45f, 0.45f))
                         }
@@ -226,8 +315,8 @@ fun DrivingCarStage(
                                     travelProgress.animateTo(
                                         targetValue = -1f,
                                         animationSpec = tween(
-                                            durationMillis = (driveOutMs * 0.75f).roundToInt(),
-                                            easing = CubicBezierEasing(0.36f, 0.0f, 0.78f, 0.22f),
+                                            durationMillis = toLeftEdgeMs,
+                                            easing = accelerateEasing,
                                         ),
                                     )
                                     latestOnNext?.invoke()
@@ -239,8 +328,8 @@ fun DrivingCarStage(
                                     travelProgress.animateTo(
                                         targetValue = 1f,
                                         animationSpec = tween(
-                                            durationMillis = (driveInMs * 0.75f).roundToInt(),
-                                            easing = CubicBezierEasing(0.36f, 0.0f, 0.78f, 0.22f),
+                                            durationMillis = toRightEdgeMs,
+                                            easing = accelerateEasing,
                                         ),
                                     )
                                     latestOnPrev?.invoke()
@@ -261,13 +350,19 @@ fun DrivingCarStage(
 
         val art = carArt
         if (art == null) {
+            // A swipe entrance keeps the car off stage until the art arrives, so the stage stays
+            // empty instead of parking a placeholder where the car is about to land. Cold starts
+            // and failed loads get the placeholder while the rest of the screen fills in.
+            val showPlaceholder = entrance == CarEntrance.DriveIn || artSettled
             Box(Modifier.fillMaxSize().then(swipeModifier), contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Default.DirectionsCar,
-                    contentDescription = null,
-                    tint = fallbackTint,
-                    modifier = Modifier.fillMaxSize(0.45f),
-                )
+                if (showPlaceholder) {
+                    Icon(
+                        Icons.Default.DirectionsCar,
+                        contentDescription = null,
+                        tint = fallbackTint,
+                        modifier = Modifier.fillMaxSize(0.45f),
+                    )
+                }
             }
             return@BoxWithConstraints
         }
