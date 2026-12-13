@@ -190,7 +190,11 @@ fun MetricsScreen(
                 }
                 cached?.state?.charging?.let { charging ->
                     item(key = "charging-$vin") {
-                        MetricSection("Charging", Icons.Default.Bolt) {
+                        MetricSection(
+                            title = "Charging",
+                            icon = Icons.Default.Bolt,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        ) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
