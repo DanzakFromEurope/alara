@@ -327,6 +327,8 @@ private fun VehicleHero(
         pills = heroPills(vehicle),
         renderUrl = null,
         imageLoader = imageLoader,
+        // The car is already above this card, so the banner stays clean.
+        fallbackGlyph = false,
         modifier = modifier,
     )
 }

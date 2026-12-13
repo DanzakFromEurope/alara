@@ -147,6 +147,7 @@ fun StatusPill(
  * Brand header for a car: account as eyebrow, name in display type, plate/VIN as
  * micro meta and status pills at the bottom. Uses the API render when available and a
  * large translucent car glyph otherwise, so it never collapses to an empty banner.
+ * Callers that already show the car nearby pass [fallbackGlyph] = false.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -159,6 +160,7 @@ fun HeroPanel(
     pills: List<Pair<String, StatusTone>> = emptyList(),
     renderUrl: String? = null,
     imageLoader: ImageLoader? = null,
+    fallbackGlyph: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -186,7 +188,7 @@ fun HeroPanel(
                         .width(200.dp)
                         .height(96.dp),
                 )
-            } else {
+            } else if (fallbackGlyph) {
                 Icon(
                     Icons.Default.DirectionsCar,
                     contentDescription = null,
