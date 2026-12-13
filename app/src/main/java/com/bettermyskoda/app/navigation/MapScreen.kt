@@ -22,11 +22,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Button
@@ -92,6 +94,7 @@ fun MapScreen(
     var showRange by remember { mutableStateOf(false) }
     var loadingRange by remember { mutableStateOf(false) }
     var rangePolygons by remember { mutableStateOf<RangePolygons?>(null) }
+    var mapView by remember { mutableStateOf<MapView?>(null) }
     val context = LocalContext.current
 
     val vin = selectedVin
@@ -133,6 +136,7 @@ fun MapScreen(
                 rangePolygons = if (showRange) rangePolygons else null,
                 fallbackRangeKm = if (showRange && !loadingRange && rangePolygons == null) totalRangeKm else null,
                 modifier = Modifier.fillMaxSize(),
+                onMapViewReady = { mapView = it },
             )
         } else {
             Box(
@@ -258,7 +262,7 @@ fun MapScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Bottom,
                 ) {
                     Text(
                         "© OpenStreetMap",
@@ -270,13 +274,34 @@ fun MapScreen(
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                     Spacer(Modifier.weight(1f))
-                    SmallFloatingActionButton(
-                        onClick = { recenterKey++ },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                        shape = CircleShape,
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Default.MyLocation, contentDescription = "Centre on car")
+                        SmallFloatingActionButton(
+                            onClick = { mapView?.controller?.zoomIn() },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Zoom in")
+                        }
+                        SmallFloatingActionButton(
+                            onClick = { mapView?.controller?.zoomOut() },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Default.Remove, contentDescription = "Zoom out")
+                        }
+                        SmallFloatingActionButton(
+                            onClick = { recenterKey++ },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Default.MyLocation, contentDescription = "Centre on car")
+                        }
                     }
                 }
             }
@@ -356,6 +381,7 @@ private fun OsmMap(
     rangePolygons: RangePolygons?,
     fallbackRangeKm: Double?,
     modifier: Modifier = Modifier,
+    onMapViewReady: (MapView?) -> Unit = {},
 ) {
     val context = LocalContext.current
     // Follows the app-wide theme choice, not the raw device setting.
@@ -393,6 +419,12 @@ private fun OsmMap(
             mapView.onPause()
             mapView.onDetach()
         }
+    }
+
+    // Exposed so the zoom buttons outside the map can drive the controller.
+    DisposableEffect(mapView) {
+        onMapViewReady(mapView)
+        onDispose { onMapViewReady(null) }
     }
 
     AndroidView(
