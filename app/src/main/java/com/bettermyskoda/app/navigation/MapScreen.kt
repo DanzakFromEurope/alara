@@ -31,6 +31,28 @@ import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ElevatedFilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import com.bettermyskoda.core.model.ParkingStop
+import com.bettermyskoda.core.model.haversineMeters
+import com.bettermyskoda.core.model.parkingStops
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.views.overlay.MapEventsOverlay
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -82,6 +104,7 @@ import org.osmdroid.views.overlay.Polygon
  * Parking position of the selected car on an OpenStreetMap map (osmdroid — no API key,
  * tiles from the OSM tile servers; the app identifies itself via User-Agent).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapScreen(
     repository: VehicleRepository,
@@ -92,16 +115,31 @@ fun MapScreen(
     var refreshing by remember { mutableStateOf(false) }
     var recenterKey by remember { mutableStateOf(0) }
     var showRange by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
+    var showPlacesSheet by remember { mutableStateOf(false) }
+    var showSaveFavoriteDialog by remember { mutableStateOf(false) }
+    var saveFavoriteTarget by remember { mutableStateOf<Triple<Double, Double, String?>?>(null) }
+    var droppedPin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var focusTarget by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var loadingRange by remember { mutableStateOf(false) }
     var rangePolygons by remember { mutableStateOf<RangePolygons?>(null) }
+    var savedPlaces by remember { mutableStateOf<List<SavedPlace>>(emptyList()) }
     var mapView by remember { mutableStateOf<MapView?>(null) }
     val context = LocalContext.current
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        savedPlaces = SavedPlacesStore.load(context)
+    }
 
     val vin = selectedVin
     val account = accounts.find { vin != null && vin in it.vehicleVins }
     val cached by remember(vin) {
         if (vin != null) repository.cachedVehicle(vin) else kotlinx.coroutines.flow.flowOf(null)
     }.collectAsState(initial = null)
+    val history by remember(vin) {
+        if (vin != null) repository.historyFor(vin) else kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+    val parkingStops = remember(history) { history.parkingStops() }
     val vehicle = cached?.state
     val parking = vehicle?.parkingPosition
     val latitude = parking?.latitude
@@ -110,6 +148,10 @@ fun MapScreen(
         ?: vehicle?.charging?.batteryRangeInMeters?.let { it / 1000.0 }
     val inMotion = parking?.state == "IN_MOTION"
     val label = account?.label?.takeIf { it.isNotBlank() } ?: vehicle?.name ?: "Your car"
+    val matchingFavorite = remember(savedPlaces, latitude, longitude) {
+        if (latitude == null || longitude == null) null
+        else savedPlaces.firstOrNull { haversineMeters(it.latitude, it.longitude, latitude, longitude) <= 150.0 }
+    }
 
     androidx.compose.runtime.LaunchedEffect(showRange, latitude, longitude, totalRangeKm) {
         if (!showRange || latitude == null || longitude == null || totalRangeKm == null || totalRangeKm < 2.0) {
@@ -135,6 +177,12 @@ fun MapScreen(
                 recenterKey = recenterKey,
                 rangePolygons = if (showRange) rangePolygons else null,
                 fallbackRangeKm = if (showRange && !loadingRange && rangePolygons == null) totalRangeKm else null,
+                historyStops = if (showHistory) parkingStops else emptyList(),
+                savedPlaces = savedPlaces,
+                droppedPin = droppedPin,
+                onLongPress = { lat, lon -> droppedPin = lat to lon },
+                focusTarget = focusTarget,
+                onFocusConsumed = { focusTarget = null },
                 modifier = Modifier.fillMaxSize(),
                 onMapViewReady = { mapView = it },
             )
@@ -174,77 +222,126 @@ fun MapScreen(
             }
         }
 
-        // Floating header instead of a top app bar, so the map stays edge to edge.
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-            shadowElevation = 8.dp,
+        // Floating header + map layer chips instead of a top app bar, so the map stays edge to edge.
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
                 .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(label, style = MaterialTheme.typography.titleLarge, maxLines = 1)
-                    Spacer(Modifier.height(2.dp))
-                    val subtitleText = when {
-                        showRange && loadingRange -> "Computing road range…"
-                        showRange && rangePolygons != null -> {
-                            val rp = rangePolygons!!
-                            if (rp.roundTrip.isNotEmpty()) {
-                                "Road range · ${rp.oneWayKm.roundToInt()} km (round-trip ${rp.roundTripKm.roundToInt()} km)"
-                            } else {
-                                "Road range · ${rp.oneWayKm.roundToInt()} km"
-                            }
-                        }
-                        showRange && totalRangeKm != null -> "Estimated radius · ${totalRangeKm.roundToInt()} km"
-                        inMotion -> "In motion — location hidden"
-                        else -> "Parking position"
-                    }
-                    MicroLabel(subtitleText)
-                }
-                if (latitude != null && longitude != null && totalRangeKm != null && totalRangeKm >= 2.0) {
-                    FilterChip(
-                        selected = showRange,
-                        onClick = { showRange = !showRange },
-                        label = { Text("Range") },
-                        leadingIcon = {
-                            if (loadingRange) {
-                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Default.Radar, contentDescription = null, Modifier.size(16.dp))
-                            }
-                        },
-                        modifier = Modifier.padding(end = 6.dp),
-                    )
-                }
-                FilledTonalIconButton(
-                    onClick = {
-                        if (vin != null && account != null && !refreshing) {
-                            refreshing = true
-                            scope.launch {
-                                try {
-                                    repository.refreshVehicle(account, vin)
-                                } finally {
-                                    refreshing = false
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(label, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                        Spacer(Modifier.height(2.dp))
+                        val subtitleText = when {
+                            showRange && loadingRange -> "Computing road range…"
+                            showRange && rangePolygons != null -> {
+                                val rp = rangePolygons!!
+                                if (rp.roundTrip.isNotEmpty()) {
+                                    "Road range · ${rp.oneWayKm.roundToInt()} km (round-trip ${rp.roundTripKm.roundToInt()} km)"
+                                } else {
+                                    "Road range · ${rp.oneWayKm.roundToInt()} km"
                                 }
                             }
+                            showRange && totalRangeKm != null -> "Estimated radius · ${totalRangeKm.roundToInt()} km"
+                            inMotion -> "In motion — location hidden"
+                            matchingFavorite != null -> "Parked at ${matchingFavorite.name}"
+                            else -> "Parking position"
                         }
-                    },
-                    enabled = vin != null && account != null && !refreshing,
-                ) {
-                    if (refreshing) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh location")
+                        MicroLabel(subtitleText)
                     }
+                    FilledTonalIconButton(
+                        onClick = {
+                            if (vin != null && account != null && !refreshing) {
+                                refreshing = true
+                                scope.launch {
+                                    try {
+                                        repository.refreshVehicle(account, vin)
+                                    } finally {
+                                        refreshing = false
+                                    }
+                                }
+                            }
+                        },
+                        enabled = vin != null && account != null && !refreshing,
+                    ) {
+                        if (refreshing) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh location")
+                        }
+                    }
+                }
+            }
+
+            if (latitude != null && longitude != null) {
+                val chipColors = FilterChipDefaults.elevatedFilterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    labelColor = MaterialTheme.colorScheme.onSurface,
+                    iconColor = MaterialTheme.colorScheme.primary,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (totalRangeKm != null && totalRangeKm >= 2.0) {
+                        ElevatedFilterChip(
+                            selected = showRange,
+                            onClick = { showRange = !showRange },
+                            colors = chipColors,
+                            elevation = FilterChipDefaults.elevatedFilterChipElevation(elevation = 4.dp),
+                            label = { Text("Range") },
+                            leadingIcon = {
+                                if (loadingRange) {
+                                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Default.Radar, contentDescription = null, Modifier.size(16.dp))
+                                }
+                            },
+                        )
+                    }
+                    if (parkingStops.size > 1) {
+                        ElevatedFilterChip(
+                            selected = showHistory,
+                            onClick = { showHistory = !showHistory },
+                            colors = chipColors,
+                            elevation = FilterChipDefaults.elevatedFilterChipElevation(elevation = 4.dp),
+                            label = { Text("History") },
+                            leadingIcon = {
+                                Icon(Icons.Default.History, contentDescription = null, Modifier.size(16.dp))
+                            },
+                        )
+                    }
+                    ElevatedFilterChip(
+                        selected = showPlacesSheet || savedPlaces.isNotEmpty(),
+                        onClick = { showPlacesSheet = true },
+                        colors = chipColors,
+                        elevation = FilterChipDefaults.elevatedFilterChipElevation(elevation = 4.dp),
+                        label = {
+                            Text(
+                                if (savedPlaces.isEmpty()) "Places" else "Places (${savedPlaces.size})",
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.Star, contentDescription = null, Modifier.size(16.dp))
+                        },
+                    )
                 }
             }
         }
@@ -305,6 +402,58 @@ fun MapScreen(
                     }
                 }
             }
+            droppedPin?.let { (pinLat, pinLon) ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    shadowElevation = 8.dp,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Dropped pin", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                String.format(Locale.ROOT, "%.5f, %.5f", pinLat, pinLon),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val uri = Uri.parse("geo:$pinLat,$pinLon?q=$pinLat,$pinLon(Dropped%20pin)")
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                    .onFailure {
+                                        Toast.makeText(context, "No maps app installed", Toast.LENGTH_SHORT).show()
+                                    }
+                            },
+                        ) {
+                            Icon(Icons.Default.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Go")
+                        }
+                        FilledTonalIconButton(
+                            onClick = {
+                                saveFavoriteTarget = Triple(pinLat, pinLon, null)
+                                showSaveFavoriteDialog = true
+                            },
+                        ) {
+                            Icon(Icons.Default.StarBorder, contentDescription = "Add to favorites")
+                        }
+                        IconButton(onClick = { droppedPin = null }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear pin", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
             LocationCard(
                 title = label,
                 model = vehicle?.name,
@@ -313,6 +462,21 @@ fun MapScreen(
                 longitude = longitude,
                 inMotion = inMotion,
                 asOfEpochMs = vehicle?.fetchedAtEpochMs,
+                isFavorite = matchingFavorite != null,
+                onToggleFavorite = if (latitude != null && longitude != null && !inMotion) {
+                    {
+                        if (matchingFavorite != null) {
+                            val updated = savedPlaces.filterNot { it.id == matchingFavorite.id }
+                            savedPlaces = updated
+                            scope.launch { SavedPlacesStore.save(context, updated) }
+                        } else {
+                            saveFavoriteTarget = Triple(latitude, longitude, parking?.formattedAddress)
+                            showSaveFavoriteDialog = true
+                        }
+                    }
+                } else {
+                    null
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
@@ -336,6 +500,48 @@ fun MapScreen(
                             Toast.makeText(context, "Coordinates copied", Toast.LENGTH_SHORT).show()
                         }
                     }
+                },
+            )
+        }
+
+        val favTarget = saveFavoriteTarget
+        if (showSaveFavoriteDialog && favTarget != null) {
+            SaveFavoriteDialog(
+                defaultName = favTarget.third?.substringBefore(',') ?: "",
+                onDismiss = {
+                    showSaveFavoriteDialog = false
+                    saveFavoriteTarget = null
+                },
+                onSave = { name ->
+                    showSaveFavoriteDialog = false
+                    val newPlace = SavedPlace(
+                        name = name.trim(),
+                        latitude = favTarget.first,
+                        longitude = favTarget.second,
+                        address = favTarget.third,
+                    )
+                    val updated = savedPlaces + newPlace
+                    savedPlaces = updated
+                    saveFavoriteTarget = null
+                    droppedPin = null
+                    scope.launch { SavedPlacesStore.save(context, updated) }
+                },
+            )
+        }
+
+        if (showPlacesSheet) {
+            PlacesBottomSheet(
+                savedPlaces = savedPlaces,
+                parkingStops = parkingStops,
+                onDismiss = { showPlacesSheet = false },
+                onFocus = { lat, lon ->
+                    showPlacesSheet = false
+                    focusTarget = lat to lon
+                },
+                onDeleteFavorite = { place ->
+                    val updated = savedPlaces.filterNot { it.id == place.id }
+                    savedPlaces = updated
+                    scope.launch { SavedPlacesStore.save(context, updated) }
                 },
             )
         }
@@ -380,6 +586,12 @@ private fun OsmMap(
     recenterKey: Int,
     rangePolygons: RangePolygons?,
     fallbackRangeKm: Double?,
+    historyStops: List<ParkingStop>,
+    savedPlaces: List<SavedPlace>,
+    droppedPin: Pair<Double, Double>?,
+    onLongPress: (Double, Double) -> Unit,
+    focusTarget: Pair<Double, Double>?,
+    onFocusConsumed: () -> Unit,
     modifier: Modifier = Modifier,
     onMapViewReady: (MapView?) -> Unit = {},
 ) {
@@ -387,17 +599,35 @@ private fun OsmMap(
     // Follows the app-wide theme choice, not the raw device setting.
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val pinIcon = remember(context) { context.getDrawable(R.drawable.map_pin) }
+    val historyPinIcon = remember(context) { context.getDrawable(R.drawable.map_pin_history) }
+    val favoritePinIcon = remember(context) { context.getDrawable(R.drawable.map_pin_favorite) }
     val mapView = remember {
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             setTilesScaledToDpi(true)
+            overlays.add(
+                MapEventsOverlay(
+                    object : MapEventsReceiver {
+                        override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean = false
+                        override fun longPressHelper(p: GeoPoint?): Boolean {
+                            if (p != null) {
+                                onLongPress(p.latitude, p.longitude)
+                                return true
+                            }
+                            return false
+                        }
+                    },
+                ),
+            )
         }
     }
     val point = remember(latitude, longitude) { GeoPoint(latitude, longitude) }
     // Created once, then repositioned.
     val markers = remember { arrayOfNulls<Marker>(1) }
     val rangeOverlays = remember { mutableListOf<Polygon>() }
+    val extraMarkers = remember { mutableListOf<Marker>() }
+    var lastExtraSig by remember { mutableStateOf<String?>(null) }
     var lastRangeSignature by remember { mutableStateOf<String?>(null) }
     var centredKey by remember { mutableStateOf(-1) }
     var initialised by remember { mutableStateOf(false) }
@@ -504,7 +734,58 @@ private fun OsmMap(
                 }
             }
 
-            if (!initialised) {
+            // Render past parking stop pins, saved favorite place pins, and any long-press dropped pin.
+            val extraSig = "h:${historyStops.size}:${historyStops.firstOrNull()?.ts}|f:${savedPlaces.map { it.id }.joinToString(",")}|d:$droppedPin"
+            if (extraSig != lastExtraSig) {
+                lastExtraSig = extraSig
+                extraMarkers.forEach { map.overlays.remove(it) }
+                extraMarkers.clear()
+
+                // Skip the stop that overlaps the current car pin so they don't stack.
+                historyStops.filter { stop ->
+                    haversineMeters(stop.latitude, stop.longitude, latitude, longitude) > 80.0
+                }.forEach { stop ->
+                    val m = Marker(map).apply {
+                        position = GeoPoint(stop.latitude, stop.longitude)
+                        icon = historyPinIcon
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        title = stop.address?.substringBefore(',') ?: "Past stop"
+                        snippet = formatEpochMs(stop.ts, "d MMM, HH:mm")
+                    }
+                    extraMarkers += m
+                    map.overlays.add(m)
+                }
+
+                savedPlaces.forEach { place ->
+                    val m = Marker(map).apply {
+                        position = GeoPoint(place.latitude, place.longitude)
+                        icon = favoritePinIcon
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                        title = place.name
+                        snippet = place.address?.substringBefore(',')
+                    }
+                    extraMarkers += m
+                    map.overlays.add(m)
+                }
+
+                droppedPin?.let { (dLat, dLon) ->
+                    val m = Marker(map).apply {
+                        position = GeoPoint(dLat, dLon)
+                        icon = favoritePinIcon
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                        title = "Dropped pin"
+                    }
+                    extraMarkers += m
+                    map.overlays.add(m)
+                }
+            }
+
+            if (focusTarget != null) {
+                val targetPoint = GeoPoint(focusTarget.first, focusTarget.second)
+                map.controller.setZoom(16.5)
+                map.controller.animateTo(targetPoint)
+                onFocusConsumed()
+            } else if (!initialised) {
                 initialised = true
                 lastPoint = point
                 map.controller.setZoom(16.5)
@@ -530,6 +811,8 @@ private fun LocationCard(
     longitude: Double?,
     inMotion: Boolean,
     asOfEpochMs: Long?,
+    isFavorite: Boolean,
+    onToggleFavorite: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onDirections: () -> Unit,
     onCopy: () -> Unit,
@@ -558,6 +841,16 @@ private fun LocationCard(
                     }
                 }
                 MicroLabel(asOfEpochMs?.let { formatEpochMs(it, "HH:mm") } ?: "")
+                if (onToggleFavorite != null) {
+                    IconButton(onClick = onToggleFavorite, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                            contentDescription = if (isFavorite) "Remove favorite" else "Save favorite",
+                            tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(12.dp))
@@ -608,6 +901,160 @@ private fun LocationCard(
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Copy")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SaveFavoriteDialog(
+    defaultName: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf(defaultName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save favorite place") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Name this parking location (e.g. Home, Work) to pin it on the map.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Place name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(name) },
+                enabled = name.isNotBlank(),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlacesBottomSheet(
+    savedPlaces: List<SavedPlace>,
+    parkingStops: List<ParkingStop>,
+    onDismiss: () -> Unit,
+    onFocus: (Double, Double) -> Unit,
+    onDeleteFavorite: (SavedPlace) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Favorite places", style = MaterialTheme.typography.titleMedium)
+            if (savedPlaces.isEmpty()) {
+                Text(
+                    "No favorites yet — tap the star on the parking card to save the car's current spot.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    savedPlaces.forEach { place ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable { onFocus(place.latitude, place.longitude) }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.Star,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(place.name, style = MaterialTheme.typography.bodyMedium)
+                                place.address?.takeIf { it.isNotBlank() }?.let {
+                                    Text(
+                                        it,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { onDeleteFavorite(place) }, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Delete favorite",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (parkingStops.isNotEmpty()) {
+                Hairline()
+                Text("Recent parking stops", style = MaterialTheme.typography.titleMedium)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    parkingStops.take(10).forEach { stop ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable { onFocus(stop.latitude, stop.longitude) }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    stop.address?.substringBefore(',') ?: "Parking stop",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    buildString {
+                                        append(formatEpochMs(stop.ts, "d MMM, HH:mm"))
+                                        stop.mileageKm?.let { append(" · $it km") }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -38,12 +38,19 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalGasStation
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.WbCloudy
+import android.content.Context
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
+import com.bettermyskoda.core.model.RefuelEvent
+import com.bettermyskoda.core.model.refuelEvents
+import java.util.Locale
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -52,8 +59,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -138,6 +150,8 @@ fun VehicleScreen(
     val listState = rememberLazyListState()
     var activeDialog by remember { mutableStateOf<CommandDialog?>(null) }
     var showSpecDialog by remember { mutableStateOf(false) }
+    var showCarDetailsSheet by remember { mutableStateOf(false) }
+    var refuelPromptEvent by remember { mutableStateOf<RefuelEvent?>(null) }
     // Lives above the LazyColumn so the drive-in is not replayed when the car stage is
     // disposed by scrolling down and then composed again on the way back up.
     var carDroveIn by remember { mutableStateOf(false) }
@@ -146,6 +160,19 @@ fun VehicleScreen(
     var paint by remember(vehicle?.renderUrl) { mutableStateOf<VehiclePaint?>(null) }
     LaunchedEffect(vehicle?.renderUrl) {
         paint = sampledCarPaint(context, vehicle?.renderUrl)
+    }
+
+    // Prompt once when a newly recorded refuel/recharge event appears in local history (within 24h).
+    LaunchedEffect(vin, state.history.size) {
+        val latest = state.history.refuelEvents(maxEvents = 1).firstOrNull() ?: return@LaunchedEffect
+        val isRecent = System.currentTimeMillis() - latest.ts < 24L * 60 * 60 * 1000
+        if (!isRecent) return@LaunchedEffect
+        val prefs = context.getSharedPreferences("refuel_prompts", Context.MODE_PRIVATE)
+        val lastPrompted = prefs.getLong("last_$vin", 0L)
+        if (latest.ts > lastPrompted) {
+            prefs.edit().putLong("last_$vin", latest.ts).apply()
+            refuelPromptEvent = latest
+        }
     }
 
     // If the car stage is not currently composed (still loading or scrolled off-screen),
@@ -165,7 +192,12 @@ fun VehicleScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(bottom = 84.dp),
+            )
+        },
     ) { padding ->
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
@@ -237,6 +269,11 @@ fun VehicleScreen(
                         vehicle = vehicle,
                         accountLabel = state.accountLabel,
                         imageLoader = imageLoader,
+                        onShowDetails = if (vehicle != null) {
+                            { showCarDetailsSheet = true }
+                        } else {
+                            null
+                        },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
@@ -279,26 +316,24 @@ fun VehicleScreen(
                     }
                 }
                 vehicle?.let { v ->
+                    val modelHint = listOfNotNull(v.name, state.accountLabel).joinToString(" ")
+                    val fuelCapacity = resolveCapacity(modelHint, state.spec.tankCapacityLitres, v.burnsFuel, trim = state.spec.trim, engine = state.spec.engine)
+                    val evCapacity = resolveCapacity(modelHint, state.spec.tankCapacityLitres, burnsFuel = false, trim = state.spec.trim, engine = state.spec.engine)
                     v.status?.let { item { StatusSection(it) } }
                     v.odometer?.let { item { OdometerSection(it) } }
-                    v.fuelStatus?.let { item { FuelSection(it) } }
-                    v.charging?.let { item { ChargingSection(it) } }
+                    v.fuelStatus?.let {
+                        item { FuelSection(it, fuelCapacity, state.spec.energyPricePerUnit) }
+                    }
+                    v.charging?.let {
+                        item { ChargingSection(it, evCapacity, state.spec.energyPricePerUnit) }
+                    }
                     v.airConditioning?.let { item { AcSection(it, state.outsideTemperatureCelsius) } }
                     v.auxiliaryHeating?.let { item { AuxHeatingSection(it, state.outsideTemperatureCelsius) } }
                     v.activeVentilation?.let { item { VentilationSection(it) } }
-                    v.parkingPosition?.let { item { ParkingSection(it) } }
                     item {
                         DrivingDataSection(
                             history = state.history,
-                            capacity = resolveCapacity(v.name, state.spec.tankCapacityLitres, v.burnsFuel),
-                        )
-                    }
-                    item {
-                        CarDetailsSection(
-                            v = v,
-                            spec = state.spec,
-                            paint = paint,
-                            onEditSpec = { showSpecDialog = true },
+                            capacity = fuelCapacity,
                         )
                     }
                     v.chargingProfiles?.let {
@@ -310,10 +345,36 @@ fun VehicleScreen(
                             )
                         }
                     }
-                    // Commands whose required data the car doesn't report are hidden:
-                    // e.g. setChargeMode with an empty availableChargeModes list.
+                    // Hide commands that are either unsupported by this car's data or already
+                    // controlled by the top QuickActionsBar / inline ProfilesSection.
+                    val quickOpNames = buildQuickActions(v).map { it.opName }.toSet()
+                    val coveredByQuickActions = buildSet {
+                        if ("startAirConditioning" in quickOpNames || "stopAirConditioning" in quickOpNames) {
+                            add("startAirConditioning"); add("stopAirConditioning")
+                        }
+                        if ("startAuxiliaryHeating" in quickOpNames || "stopAuxiliaryHeating" in quickOpNames) {
+                            add("startAuxiliaryHeating"); add("stopAuxiliaryHeating")
+                        }
+                        if ("startActiveVentilation" in quickOpNames || "stopActiveVentilation" in quickOpNames) {
+                            add("startActiveVentilation"); add("stopActiveVentilation")
+                        }
+                        if ("startCharging" in quickOpNames || "stopCharging" in quickOpNames) {
+                            add("startCharging"); add("stopCharging")
+                        }
+                        if ("setChargingLimit" in quickOpNames) {
+                            add("setChargingLimit")
+                        }
+                        if (v.chargingProfiles != null) {
+                            add("updateChargingProfile")
+                        }
+                    }
                     val commands = v.operations.filter { op ->
-                        op.name != "setChargeMode" || v.charging?.availableChargeModes?.isNotEmpty() == true
+                        if (op.name in coveredByQuickActions) return@filter false
+                        when (op.name) {
+                            "setChargeMode" -> v.charging?.availableChargeModes?.isNotEmpty() == true
+                            "setChargingLimit" -> v.charging?.targetSocInPercent != null
+                            else -> true
+                        }
                     }
                     if (commands.isNotEmpty()) {
                         item {
@@ -347,10 +408,43 @@ fun VehicleScreen(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+        if (showCarDetailsSheet && vehicle != null) {
+            CarDetailsBottomSheet(
+                v = vehicle,
+                spec = state.spec,
+                paint = paint,
+                onDismiss = { showCarDetailsSheet = false },
+                onEditSpec = {
+                    showCarDetailsSheet = false
+                    showSpecDialog = true
+                },
+            )
+        }
+        refuelPromptEvent?.let { event ->
+            RefuelPricePromptDialog(
+                event = event,
+                currentPrice = state.spec.energyPricePerUnit,
+                onDismiss = { refuelPromptEvent = null },
+                onSave = { price ->
+                    refuelPromptEvent = null
+                    viewModel.saveSpec(state.spec.copy(energyPricePerUnit = price))
+                },
+            )
+        }
         if (showSpecDialog) {
+            val decodedYear = vehicle?.vin?.let { VinValidator.decode(it)?.modelYear }
             SpecDialog(
                 spec = state.spec,
-                defaultCapacity = resolveCapacity(vehicle?.name, null, vehicle?.burnsFuel ?: false),
+                modelName = vehicle?.name,
+                modelYear = decodedYear,
+                burnsFuel = vehicle?.burnsFuel ?: true,
+                defaultCapacity = resolveCapacity(
+                    listOfNotNull(vehicle?.name, state.accountLabel).joinToString(" "),
+                    null,
+                    vehicle?.burnsFuel ?: true,
+                    trim = state.spec.trim,
+                    engine = state.spec.engine,
+                ),
                 detectedColour = paint?.name,
                 onDismiss = { showSpecDialog = false },
                 onSave = {
@@ -378,20 +472,38 @@ private fun VehicleHero(
     vehicle: VehicleState?,
     accountLabel: String?,
     imageLoader: ImageLoader,
+    onShowDetails: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    HeroPanel(
-        eyebrow = accountLabel?.takeIf { it.isNotBlank() },
-        title = vehicle?.name ?: vehicle?.vin ?: "OurSkoda",
-        subtitle = null,
-        meta = listOfNotNull(vehicle?.licensePlate, vehicle?.vin),
-        pills = heroPills(vehicle),
-        renderUrl = null,
-        imageLoader = imageLoader,
-        // The car is already above this card, so the banner stays clean.
-        fallbackGlyph = false,
-        modifier = modifier,
-    )
+    Box(modifier = modifier) {
+        HeroPanel(
+            eyebrow = accountLabel?.takeIf { it.isNotBlank() },
+            title = vehicle?.name ?: vehicle?.vin ?: "OurSkoda",
+            subtitle = null,
+            meta = listOfNotNull(vehicle?.licensePlate, vehicle?.vin),
+            pills = heroPills(vehicle),
+            renderUrl = null,
+            imageLoader = imageLoader,
+            // The car is already above this card, so the banner stays clean.
+            fallbackGlyph = false,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (onShowDetails != null) {
+            IconButton(
+                onClick = onShowDetails,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Info,
+                    contentDescription = "Car details",
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
 }
 
 /** Locked / doors / windows as status pills, skipping states the car does not report. */
@@ -415,15 +527,26 @@ private fun heroPills(vehicle: VehicleState?): List<Pair<String, StatusTone>> {
     return listOfNotNull(locked, doors, windows)
 }
 
-/** Range / mileage / battery-or-fuel: the numbers people open the app for. */
+/** Range + energy level(s): 2 tiles for BEV/ICE, 3 tiles (Range · Battery · Fuel) for PHEV. */
 private fun heroStats(vehicle: VehicleState?): List<Stat> {
     val out = mutableListOf<Stat>()
-    vehicle?.fuelStatus?.totalRangeInKm?.let { out += Stat("Range", "${it.roundToInt()}", "km") }
-    vehicle?.odometer?.mileageInKm?.let { out += Stat("Mileage", "$it", "km") }
-    val engine = vehicle?.fuelStatus?.primaryEngine ?: vehicle?.fuelStatus?.secondaryEngine
-    val electric = engine?.engineType == "ELECTRIC"
-    val pct = engine?.let { if (electric) it.stateOfChargeInPercent else it.fuelLevelInPercent }
-    pct?.let { out += Stat(if (electric) "Battery" else "Fuel", "${pct.roundToInt()}", "%") }
+    val rangeKm = vehicle?.fuelStatus?.totalRangeInKm
+        ?: vehicle?.charging?.batteryRangeInMeters?.let { it / 1000.0 }
+    rangeKm?.let { out += Stat("Range", "${it.roundToInt()}", "km") }
+
+    val engines = listOfNotNull(
+        vehicle?.fuelStatus?.primaryEngine,
+        vehicle?.fuelStatus?.secondaryEngine,
+    )
+    val electricEngine = engines.firstOrNull { it.engineType == "ELECTRIC" }
+    val fuelEngine = engines.firstOrNull { it.engineType != "ELECTRIC" }
+
+    val batteryPct = electricEngine?.stateOfChargeInPercent
+        ?: vehicle?.charging?.batterySocInPercent?.toDouble()
+    val fuelPct = fuelEngine?.fuelLevelInPercent
+
+    batteryPct?.let { out += Stat("Battery", "${it.roundToInt()}", "%") }
+    fuelPct?.let { out += Stat("Fuel", "${it.roundToInt()}", "%") }
     return out
 }
 
@@ -594,7 +717,11 @@ private fun OdometerSection(o: com.bettermyskoda.core.model.OdometerSection) {
 }
 
 @Composable
-private fun FuelSection(f: com.bettermyskoda.core.model.FuelSection) {
+private fun FuelSection(
+    f: com.bettermyskoda.core.model.FuelSection,
+    capacity: VehicleCapacity?,
+    energyPricePerUnit: Double?,
+) {
     SectionCard("Range & energy", Icons.Default.LocalGasStation, f.capturedAtEpochMs) {
         val primary = f.primaryEngine
         val secondary = f.secondaryEngine
@@ -614,27 +741,60 @@ private fun FuelSection(f: com.bettermyskoda.core.model.FuelSection) {
                 )
             }
         }
-        if (renderedBar) {
+        f.adBlueRangeInKm?.let { adBlueKm ->
+            if (renderedBar) Spacer(Modifier.height(12.dp))
+            renderedBar = true
+            // Typical Škoda AdBlue tank yields ~12,000 km; clamp to 0..100% for the visual bar.
+            val adBluePct = (adBlueKm / 12_000.0 * 100.0).coerceIn(0.0, 100.0)
+            EnergyLevelBar(
+                label = "AdBlue",
+                percent = adBluePct,
+                rangeKm = adBlueKm,
+            )
+        }
+        val fuelPct = engines.firstOrNull { it.engineType != "ELECTRIC" }?.fuelLevelInPercent
+        val fillUpEstimate = if (capacity != null && capacity.unit == CapacityUnit.Litres && fuelPct != null && fuelPct < 98.0) {
+            val litres = (100.0 - fuelPct) / 100.0 * capacity.value
+            val costStr = energyPricePerUnit?.let { " · ~${String.format(Locale.ROOT, "%.0f", litres * it)}" } ?: ""
+            "~${String.format(Locale.ROOT, "%.1f", litres)} L$costStr"
+        } else {
+            null
+        }
+        val hasFooter = ((!renderedBar || engines.size > 1) && f.totalRangeInKm != null) || fillUpEstimate != null
+        if (renderedBar && hasFooter) {
             Spacer(Modifier.height(10.dp))
         }
-        KV("Car type", f.carType)
         if (!renderedBar || engines.size > 1) {
             KV("Total range", f.totalRangeInKm?.let { "${it.toInt()} km" })
         }
-        KV("AdBlue range", f.adBlueRangeInKm?.let { "${it.toInt()} km" })
+        KV("To full tank", fillUpEstimate)
     }
 }
 
 @Composable
-private fun ChargingSection(c: com.bettermyskoda.core.model.ChargingSection) {
+private fun ChargingSection(
+    c: com.bettermyskoda.core.model.ChargingSection,
+    capacity: VehicleCapacity?,
+    energyPricePerUnit: Double?,
+) {
     SectionCard("Charging", Icons.Default.EvStation, c.capturedAtEpochMs) {
         ChargingProgressGauge(charging = c)
         Spacer(Modifier.height(10.dp))
+        val currentSoc = c.batterySocInPercent
+        val targetSoc = c.targetSocInPercent ?: 100
+        if (currentSoc != null && capacity != null && capacity.unit == CapacityUnit.KWh && targetSoc > currentSoc) {
+            val kwhNeeded = (targetSoc - currentSoc) / 100.0 * capacity.value
+            val costStr = energyPricePerUnit?.let { " · ~${String.format(Locale.ROOT, "%.0f", kwhNeeded * it)}" } ?: ""
+            KV("To $targetSoc%", "~${String.format(Locale.ROOT, "%.1f", kwhNeeded)} kWh$costStr")
+        }
         Hairline()
         Spacer(Modifier.height(8.dp))
-        KV("Rate", c.chargingRateInKmPerHour?.let { "${it.toInt()} km/h" })
-        KV("Full in", c.remainingTimeToFullInMinutes?.let { "${it / 60}h ${it % 60}m" })
-        KV("Fully charged at", c.fullyChargedAtEpochMs?.let { formatDateTime(it) })
+        val isCharging = c.state?.equals("CHARGING", ignoreCase = true) == true
+        KV("Rate", c.chargingRateInKmPerHour?.takeIf { isCharging }?.let { "${it.toInt()} km/h" })
+        if (isCharging) {
+            KV("Full in", c.remainingTimeToFullInMinutes?.let { "${it / 60}h ${it % 60}m" })
+            KV("Fully charged at", c.fullyChargedAtEpochMs?.let { formatDateTime(it) })
+        }
         KVEnum("Plug", c.plugConnectionState)
         KVEnum("Plug lock", c.plugLockState)
         KVEnum("Charge type", c.chargeType)
@@ -643,7 +803,7 @@ private fun ChargingSection(c: com.bettermyskoda.core.model.ChargingSection) {
         KV("Battery care target", c.batteryCareTargetInPercent?.let { "$it%" })
         KVEnum("Charge mode", c.preferredChargeMode)
         KV("Max current (AC)", c.maxChargeCurrentAcAmpere?.let { "$it A" } ?: c.maxChargeCurrentAc?.let { pretty(it) })
-        KV("At saved location", c.isVehicleInSavedLocation?.let { if (it) "yes" else "no" })
+        KV("At saved location", c.isVehicleInSavedLocation?.let { if (it) "Yes" else "No" })
     }
 }
 
@@ -677,57 +837,87 @@ private fun DrivingDataSection(
 }
 
 /** Static vehicle data the public API actually provides (trim/engine specs are not in it). */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CarDetailsSection(
+private fun CarDetailsBottomSheet(
     v: VehicleState,
     spec: VehicleSpec,
     paint: VehiclePaint?,
+    onDismiss: () -> Unit,
     onEditSpec: () -> Unit,
 ) {
-    SectionCard(
-        title = "Car details",
-        icon = Icons.Default.DirectionsCar,
-        capturedAtEpochMs = v.fetchedAtEpochMs,
-        action = {
-            IconButton(onClick = onEditSpec, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Default.Edit, "Edit car details", Modifier.size(16.dp))
-            }
-        },
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
     ) {
-        // From the API
-        KV("Name / model", v.name)
-        KV("VIN", v.vin)
-        // Decoded from the VIN itself — the API does not publish either.
-        val vin = remember(v.vin) { VinValidator.decode(v.vin) }
-        vin?.modelYear?.let { KV("Model year", it.toString()) }
-        vin?.plant?.let { KV("Built in", it) }
-        KV("Number plate", v.licensePlate)
-        KV("Mileage", v.odometer?.mileageInKm?.let { "$it km" })
-        KV("Car type", v.fuelStatus?.carType)
-        KV("Engine", v.fuelStatus?.primaryEngine?.engineType)
-        // Entered by the owner — the public API has no technical spec sheet
-        KV("Trim", spec.trim)
-        KV("Engine (manual)", spec.engine)
-        KV("Colour", spec.colour)
-        KV("Dimensions", spec.dimensions)
-        val capacity = resolveCapacity(v.name, spec.tankCapacityLitres, v.burnsFuel)
-        KV(
-            "Tank / battery",
-            capacity?.let { "${it.label}${if (spec.tankCapacityLitres == null) " (nominal)" else ""}" },
-        )
-        KVColour(
-            label = "Colour",
-            value = spec.colour ?: paint?.name?.let { "$it (from image)" },
-            swatch = if (spec.colour == null) paint?.hex else null,
-        )
-        if (spec.isEmpty) {
-            Footnote(
-                if (spec.colour == null && paint != null) {
-                    "Trim and dimensions aren't in the API — tap the pencil to add them."
-                } else {
-                    "Trim, colour and dimensions aren't in the API — tap the pencil to add them."
-                },
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    Icons.Default.DirectionsCar,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    "Car details",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onEditSpec, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Edit, "Edit car details", Modifier.size(18.dp))
+                }
+            }
+            Hairline()
+            // From the API
+            KV("Name / model", v.name)
+            KV("VIN", v.vin)
+            // Decoded from the VIN itself — the API does not publish either.
+            val vin = remember(v.vin) { VinValidator.decode(v.vin) }
+            vin?.modelYear?.let { KV("Model year", it.toString()) }
+            vin?.plant?.let { KV("Built in", it) }
+            KV("Number plate", v.licensePlate)
+            KV("Mileage", v.odometer?.mileageInKm?.let { "$it km" })
+            KV("Car type", v.fuelStatus?.carType)
+            KV("Engine", v.fuelStatus?.primaryEngine?.engineType)
+            // Entered by the owner — the public API has no technical spec sheet
+            KV("Trim", spec.trim)
+            KV("Engine (manual)", spec.engine)
+            val defaultDims = remember(v.name, vin?.modelYear) {
+                com.bettermyskoda.core.model.SkodaCatalog.optionsFor(v.name, vin?.modelYear).dimensions
+            }
+            KV("Dimensions", spec.dimensions ?: defaultDims?.let { "$it (nominal)" })
+            val capacity = resolveCapacity(v.name, spec.tankCapacityLitres, v.burnsFuel, trim = spec.trim, engine = spec.engine)
+            KV(
+                "Tank / battery",
+                capacity?.let { "${it.label}${if (spec.tankCapacityLitres == null) " (nominal)" else ""}" },
             )
+            KVColour(
+                label = "Colour",
+                value = spec.colour ?: paint?.name?.let { "$it (from image)" },
+                swatch = if (spec.colour == null) paint?.hex else null,
+            )
+            if (spec.isEmpty) {
+                Footnote(
+                    if (spec.colour == null && paint != null) {
+                        "Trim and dimensions aren't in the API — tap the pencil to add them."
+                    } else {
+                        "Trim, colour and dimensions aren't in the API — tap the pencil to add them."
+                    },
+                )
+            }
         }
     }
 }
@@ -746,9 +936,9 @@ private fun AcSection(a: com.bettermyskoda.core.model.AcSection, outsideTemp: Do
         Spacer(Modifier.height(10.dp))
         Hairline()
         Spacer(Modifier.height(6.dp))
-        KV("Without external power", a.withoutExternalPower?.let { if (it) "on" else "off" })
-        KV("At unlock", a.atUnlock?.let { if (it) "on" else "off" })
-        KV("Window heating", a.windowHeatingEnabled?.let { if (it) "on" else "off" })
+        KV("Without external power", a.withoutExternalPower?.let { if (it) "On" else "Off" })
+        KV("At unlock", a.atUnlock?.let { if (it) "On" else "Off" })
+        KV("Window heating", a.windowHeatingEnabled?.let { if (it) "On" else "Off" })
         KVEnum("Front window", a.windowHeatingFront)
         KVEnum("Rear window", a.windowHeatingRear)
     }
@@ -776,17 +966,6 @@ private fun VentilationSection(v: com.bettermyskoda.core.model.VentilationSectio
     SectionCard("Ventilation", Icons.Default.Power, v.capturedAtEpochMs) {
         KVEnum("State", v.state)
         KV("Duration", v.durationInSeconds?.let { "${it / 60} min" })
-    }
-}
-
-@Composable
-private fun ParkingSection(p: com.bettermyskoda.core.model.ParkingSection) {
-    SectionCard("Parking position", Icons.Default.LocationOn, null) {
-        KVEnum("State", p.state)
-        KV("Address", p.formattedAddress)
-        if (p.latitude != null && p.longitude != null) {
-            KV("Coordinates", "${p.latitude}, ${p.longitude}")
-        }
     }
 }
 
@@ -885,36 +1064,52 @@ private fun prettyCamel(raw: String): String =
 @Composable
 private fun ApiErrorsSection(errors: List<VehicleError>) {
     val scheme = MaterialTheme.colorScheme
-    Card(
+    var expanded by remember { mutableStateOf(false) }
+    Surface(
+        onClick = { expanded = !expanded },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.35f)),
+        shape = MaterialTheme.shapes.medium,
+        color = scheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.55f)),
     ) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Info, null, Modifier.size(18.dp), tint = scheme.error)
-                Spacer(Modifier.width(10.dp))
+                Icon(
+                    Icons.Default.Info,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = scheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    "Partial data",
-                    style = MaterialTheme.typography.titleMedium,
+                    "${errors.size} ${if (errors.size == 1) "section" else "sections"} unavailable",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                MicroLabel("${errors.size} unavailable")
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Hide details" else "Show details",
+                    modifier = Modifier.size(18.dp),
+                    tint = scheme.onSurfaceVariant,
+                )
             }
-            Spacer(Modifier.height(12.dp))
-            Hairline()
-            Spacer(Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                errors.forEach { error ->
-                    Column {
-                        Text(
-                            prettyApiError(error.type),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        error.description?.takeIf { it.isNotBlank() }?.let {
-                            CardNote(it)
+            if (expanded) {
+                Spacer(Modifier.height(10.dp))
+                Hairline()
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    errors.forEach { error ->
+                        Column {
+                            Text(
+                                prettyApiError(error.type),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = scheme.onSurface,
+                            )
+                            error.description?.takeIf { it.isNotBlank() }?.let {
+                                CardNote(it)
+                            }
                         }
                     }
                 }
@@ -970,7 +1165,7 @@ private fun buildQuickActions(v: VehicleState): List<QuickActionItem> {
         out += QuickActionItem("startCharging", "Charge", Icons.Default.EvStation, false, directCommand = VehicleCommand.StartCharging)
     }
 
-    if (out.size < 4 && "setChargingLimit" in opNames) {
+    if (out.size < 4 && "setChargingLimit" in opNames && v.charging?.targetSocInPercent != null) {
         out += QuickActionItem("setChargingLimit", "Limit", Icons.Default.BatteryChargingFull, false, dialog = CommandDialog.SetChargingLimit)
     }
 
@@ -1039,3 +1234,50 @@ private fun formatDateTime(epochMs: Long): String =
     DateTimeFormatter.ofPattern("d MMM HH:mm")
         .withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochMilli(epochMs))
+
+@Composable
+private fun RefuelPricePromptDialog(
+    event: RefuelEvent,
+    currentPrice: Double?,
+    onDismiss: () -> Unit,
+    onSave: (Double) -> Unit,
+) {
+    val unit = if (event.isElectric) "kWh" else "L"
+    val kind = if (event.isElectric) "Recharge" else "Refuel"
+    var text by remember(currentPrice) {
+        mutableStateOf(currentPrice?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "")
+    }
+    val parsed = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("$kind detected (+${event.deltaPercent.roundToInt()}%)") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Update your price per 1 $unit so cost/100 km and fill-up estimates stay accurate.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Price per 1 $unit") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { parsed?.let(onSave) },
+                enabled = parsed != null,
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Not now") }
+        },
+    )
+}

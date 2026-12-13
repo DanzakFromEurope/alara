@@ -15,6 +15,24 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Garage
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import com.bettermyskoda.app.sync.SmartAlertManager
+import com.bettermyskoda.app.sync.SmartAlertSettings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material3.CardDefaults
@@ -57,6 +75,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     viewModel: SettingsViewModel = viewModel(),
     isDebug: Boolean = false,
+    onOpenGarage: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     Scaffold(
@@ -96,9 +115,53 @@ fun SettingsScreen(
                     }
                 }
                 item {
+                    Card(
+                        onClick = onOpenGarage,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.Garage,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Garage", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    "Manage your cars, API keys, and add vehicles",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                item {
                     AppearanceCard(
                         mode = viewModel.themeMode,
                         onSelect = viewModel::applyThemeMode,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                item {
+                    SmartAlertsCard(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
@@ -220,4 +283,177 @@ class SettingsViewModelFactory(
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
         SettingsViewModel(repository) as T
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SmartAlertsCard(
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    var settings by remember { mutableStateOf(SmartAlertManager.loadSettings(context)) }
+    var notificationsAllowed by remember {
+        mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
+    }
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        notificationsAllowed = granted || NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    fun update(next: SmartAlertSettings, enabling: Boolean) {
+        if (enabling && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        notificationsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        settings = next
+        SmartAlertManager.saveSettings(context, next)
+    }
+
+    Card(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.Notifications,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = scheme.primary,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text("Smart alerts", style = MaterialTheme.typography.titleLarge)
+            }
+            Spacer(Modifier.height(12.dp))
+            Hairline()
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                    Text("Unlocked car reminder", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Notify if left unlocked after parking",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.unlockedEnabled,
+                    onCheckedChange = { checked ->
+                        update(settings.copy(unlockedEnabled = checked), enabling = checked)
+                    },
+                )
+            }
+
+            if (settings.unlockedEnabled) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Notify after",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                val delays = listOf(5, 10, 15, 30, 60)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    delays.forEachIndexed { index, mins ->
+                        SegmentedButton(
+                            selected = settings.unlockedDelayMinutes == mins,
+                            onClick = {
+                                update(settings.copy(unlockedDelayMinutes = mins), enabling = false)
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index, delays.size),
+                        ) {
+                            Text(if (mins == 60) "1h" else "${mins}m")
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Hairline()
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                    Text("Battery & charging alerts", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Notify when charging finishes or energy drops below ${settings.lowEnergyThresholdPercent}%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.energyEnabled,
+                    onCheckedChange = { checked ->
+                        update(settings.copy(energyEnabled = checked), enabling = checked)
+                    },
+                )
+            }
+
+            if (settings.energyEnabled) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Low battery / fuel threshold",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                val thresholds = listOf(10, 15, 20, 25, 30)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    thresholds.forEachIndexed { index, pct ->
+                        SegmentedButton(
+                            selected = settings.lowEnergyThresholdPercent == pct,
+                            onClick = {
+                                update(settings.copy(lowEnergyThresholdPercent = pct), enabling = false)
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index, thresholds.size),
+                        ) {
+                            Text("$pct%")
+                        }
+                    }
+                }
+            }
+
+            if ((settings.unlockedEnabled || settings.energyEnabled) && !notificationsAllowed) {
+                Spacer(Modifier.height(12.dp))
+                androidx.compose.material3.Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = scheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "Notifications are blocked for OurSkoda — smart alerts won't appear until you allow them in Android settings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onErrorContainer,
+                        )
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                                runCatching { context.startActivity(intent) }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text("Open notification settings")
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

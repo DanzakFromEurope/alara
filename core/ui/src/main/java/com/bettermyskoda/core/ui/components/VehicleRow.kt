@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -138,12 +140,19 @@ private fun VehicleThumb(renderUrl: String?, imageLoader: ImageLoader) {
             )
         }
     } else {
-        AsyncImage(
-            model = renderUrl,
-            imageLoader = imageLoader,
-            contentDescription = null,
-            modifier = tile,
-            contentScale = ContentScale.Crop,
-        )
+        Box(tile, contentAlignment = Alignment.Center) {
+            AsyncImage(
+                model = renderUrl,
+                imageLoader = imageLoader,
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.14f
+                        scaleY = 1.14f
+                    },
+                contentScale = ContentScale.Fit,
+            )
+        }
     }
 }

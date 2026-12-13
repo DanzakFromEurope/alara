@@ -183,10 +183,10 @@ fun HeroPanel(
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 18.dp, end = 12.dp)
-                        .width(200.dp)
-                        .height(96.dp),
+                        .align(Alignment.BottomEnd)
+                        .padding(bottom = 12.dp, end = 12.dp)
+                        .width(168.dp)
+                        .height(82.dp),
                 )
             } else if (fallbackGlyph) {
                 Icon(

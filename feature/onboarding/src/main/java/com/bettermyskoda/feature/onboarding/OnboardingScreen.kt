@@ -19,6 +19,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,9 +55,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bettermyskoda.core.model.SkodaCatalog
 import com.bettermyskoda.core.model.VinValidator
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(
     viewModel: OnboardingViewModel = viewModel(),
@@ -173,16 +180,6 @@ fun OnboardingScreen(
                     }
                     Text("Verify vehicles")
                 }
-                Button(
-                    onClick = viewModel::save,
-                    enabled = state.canSave,
-                ) {
-                    if (state.isSaving) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text("Add car")
-                }
             }
 
             if (state.error != null) {
@@ -227,6 +224,108 @@ fun OnboardingScreen(
                             )
                         }
                     }
+                }
+            }
+
+            if (state.isVerified) {
+                val firstOk = state.checks.firstOrNull { it.status == VinCheckStatus.OK }
+                val decodedYear = firstOk?.vin?.let { VinValidator.decode(it)?.modelYear }
+                val catalog = remember(firstOk?.name, decodedYear) {
+                    SkodaCatalog.optionsFor(firstOk?.name, decodedYear)
+                }
+                LaunchedEffect(catalog) {
+                    if (catalog.drivetrains.size == 1 && state.drivetrain.isBlank()) {
+                        viewModel.onDrivetrainChange(catalog.drivetrains.first())
+                    }
+                    if (catalog.engines.size == 1 && state.engine.isBlank()) {
+                        viewModel.onEngineChange(catalog.engines.first())
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    buildString {
+                        append("Vehicle specification")
+                        decodedYear?.let { append(" ($it)") }
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    "Škoda's API doesn't expose trim or drivetrain — pick yours so tank/battery size and estimates are accurate.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Text("1. Trim", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    catalog.trims.forEach { preset ->
+                        FilterChip(
+                            selected = state.trim.equals(preset, ignoreCase = true),
+                            onClick = { viewModel.onTrimChange(preset) },
+                            label = { Text(preset) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = state.trim,
+                    onValueChange = viewModel::onTrimChange,
+                    label = { Text("Trim (or type custom)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (state.trim.isNotBlank()) {
+                    Text("2. Engine", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        catalog.engines.forEach { preset ->
+                            FilterChip(
+                                selected = state.engine.equals(preset, ignoreCase = true),
+                                onClick = { viewModel.onEngineChange(preset) },
+                                label = { Text(preset) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = state.engine,
+                        onValueChange = viewModel::onEngineChange,
+                        label = { Text("Engine (or type custom)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (state.trim.isNotBlank() && state.engine.isNotBlank()) {
+                    Text("3. Drivetrain", style = MaterialTheme.typography.labelLarge)
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        catalog.drivetrains.forEachIndexed { index, drive ->
+                            SegmentedButton(
+                                selected = state.drivetrain == drive,
+                                onClick = { viewModel.onDrivetrainChange(drive) },
+                                shape = SegmentedButtonDefaults.itemShape(index, catalog.drivetrains.size),
+                            ) {
+                                Text(drive)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Button(
+                    onClick = viewModel::save,
+                    enabled = state.canSave,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (state.isSaving) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text("Add car")
                 }
             }
 

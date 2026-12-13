@@ -55,14 +55,12 @@ class VehicleViewModel(
             }
         }
         viewModelScope.launch {
-            if (refreshOnlyIfStale) {
-                val cached = repository.cachedVehicle(vin).first()
-                val ageMs = cached?.let { System.currentTimeMillis() - it.state.fetchedAtEpochMs }
-                if (ageMs != null && ageMs < SWIPE_STALE_MS) {
-                    state = state.copy(isLoading = false)
-                    loadOutsideTemperature()
-                    return@launch
-                }
+            val cached = repository.cachedVehicle(vin).first()
+            val ageMs = cached?.let { System.currentTimeMillis() - it.state.fetchedAtEpochMs }
+            if (ageMs != null && ageMs < SWIPE_STALE_MS) {
+                state = state.copy(isLoading = false)
+                loadOutsideTemperature()
+                return@launch
             }
             refresh()
         }

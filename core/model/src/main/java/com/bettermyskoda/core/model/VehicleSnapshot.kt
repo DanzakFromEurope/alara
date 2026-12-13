@@ -44,6 +44,15 @@ data class LocalTrip(
     val distanceKm: Long?,
 )
 
+/** Distinct historical parking stop derived from local snapshots. */
+data class ParkingStop(
+    val ts: Long,
+    val latitude: Double,
+    val longitude: Double,
+    val address: String?,
+    val mileageKm: Long?,
+)
+
 /** Distance driven per local day, inferred from positive odometer deltas between snapshots. */
 fun List<VehicleSnapshot>.dailyDistances(): List<DailyDistance> = groupByDay { prev, cur ->
     val a = prev.mileageKm
@@ -182,6 +191,30 @@ fun List<VehicleSnapshot>.tripJournal(maxTrips: Int = 8): List<LocalTrip> {
         }
     }
     return trips.asReversed().take(maxTrips)
+}
+
+/**
+ * Distinct historical parking stops (> 150 m apart from the previous recorded stop),
+ * returned newest-first.
+ */
+fun List<VehicleSnapshot>.parkingStops(maxStops: Int = 15): List<ParkingStop> {
+    val sorted = sortedBy { it.ts }
+    val stops = mutableListOf<ParkingStop>()
+    for (cur in sorted) {
+        val lat = cur.latitude ?: continue
+        val lon = cur.longitude ?: continue
+        val last = stops.lastOrNull()
+        if (last == null || haversineMeters(last.latitude, last.longitude, lat, lon) > 150.0) {
+            stops += ParkingStop(
+                ts = cur.ts,
+                latitude = lat,
+                longitude = lon,
+                address = cur.address,
+                mileageKm = cur.mileageKm,
+            )
+        }
+    }
+    return stops.asReversed().take(maxStops)
 }
 
 /** Great-circle distance in metres between two WGS-84 coordinates. */

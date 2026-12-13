@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Garage
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Settings
@@ -62,6 +63,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private const val ROUTE_GARAGE = "garage"
+private const val ROUTE_SERVICE = "service"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_MAP = "map"
 private const val ROUTE_METRICS = "metrics"
@@ -173,7 +175,11 @@ fun BetterMyskodaApp(container: AppContainer, startVin: String? = null) {
                 SettingsScreen(
                     viewModel = viewModel(factory = SettingsViewModelFactory(container.vehicleRepository)),
                     isDebug = container.isDebug,
+                    onOpenGarage = { navController.navigate(ROUTE_GARAGE) },
                 )
+            }
+            composable(ROUTE_SERVICE) {
+                ServiceScreen(repository = container.vehicleRepository)
             }
             composable(ROUTE_MAP) {
                 MapScreen(repository = container.vehicleRepository)
@@ -318,13 +324,13 @@ fun BetterMyskodaApp(container: AppContainer, startVin: String? = null) {
                             label = "Metrics",
                         )
                         FloatingTabItem(
-                            selected = route == ROUTE_GARAGE,
-                            onClick = { navigateTab(ROUTE_GARAGE) },
-                            icon = Icons.Default.Garage,
-                            label = "Garage",
+                            selected = route == ROUTE_SERVICE,
+                            onClick = { navigateTab(ROUTE_SERVICE) },
+                            icon = Icons.Default.Build,
+                            label = "Service",
                         )
                         FloatingTabItem(
-                            selected = route == ROUTE_SETTINGS,
+                            selected = route == ROUTE_SETTINGS || route == ROUTE_GARAGE,
                             onClick = { navigateTab(ROUTE_SETTINGS) },
                             icon = Icons.Default.Settings,
                             label = "Settings",

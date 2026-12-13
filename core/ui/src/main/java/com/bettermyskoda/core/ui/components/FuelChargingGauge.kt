@@ -159,13 +159,16 @@ fun ChargingProgressGauge(
             charging.chargingRateInKmPerHour?.takeIf { it > 0.0 }?.let { kmh ->
                 add("+${kmh.roundToInt()} km/h" to StatusTone.Active)
             }
-            charging.fullyChargedAtEpochMs?.let { eta ->
-                add("Full at ${formatEpochMs(eta, "HH:mm")}" to StatusTone.Neutral)
-            } ?: charging.remainingTimeToFullInMinutes?.takeIf { it > 0 }?.let { mins ->
-                val h = mins / 60
-                val m = mins % 60
-                val text = if (h > 0) "${h}h ${m}m left" else "${m}m left"
-                add(text to StatusTone.Neutral)
+            val isCharging = charging.state?.equals("CHARGING", ignoreCase = true) == true
+            if (isCharging) {
+                charging.fullyChargedAtEpochMs?.let { eta ->
+                    add("Full at ${formatEpochMs(eta, "HH:mm")}" to StatusTone.Neutral)
+                } ?: charging.remainingTimeToFullInMinutes?.takeIf { it > 0 }?.let { mins ->
+                    val h = mins / 60
+                    val m = mins % 60
+                    val text = if (h > 0) "${h}h ${m}m left" else "${m}m left"
+                    add(text to StatusTone.Neutral)
+                }
             }
         }
         if (pills.isNotEmpty()) {

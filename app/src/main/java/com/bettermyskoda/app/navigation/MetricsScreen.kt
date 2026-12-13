@@ -1,6 +1,14 @@
 package com.bettermyskoda.app.navigation
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,8 +35,13 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -217,19 +230,25 @@ fun MetricsScreen(
                         ) {
                             Row(
                                 Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Top,
                             ) {
-                                ChargingFigure("State", sentenceCase(charging.state ?: "—"), Modifier.weight(1f))
                                 ChargingFigure(
-                                    "Power",
-                                    charging.chargePowerInKw?.let { "${it.roundToInt()} kW" } ?: "—",
-                                    Modifier.weight(1f),
+                                    label = "State",
+                                    value = sentenceCase(charging.state ?: "—"),
+                                    modifier = Modifier.weight(1.5f),
                                 )
                                 ChargingFigure(
-                                    "Target",
-                                    charging.targetSocInPercent?.let { "$it%" } ?: "—",
-                                    Modifier.weight(1f),
+                                    label = "Power",
+                                    value = charging.chargePowerInKw?.let { "${it.roundToInt()} kW" } ?: "—",
+                                    modifier = Modifier.weight(1f),
+                                    alignment = Alignment.CenterHorizontally,
+                                )
+                                ChargingFigure(
+                                    label = "Target",
+                                    value = charging.targetSocInPercent?.let { "$it%" } ?: "—",
+                                    modifier = Modifier.weight(0.9f),
+                                    alignment = Alignment.End,
                                 )
                             }
                         }
@@ -252,6 +271,12 @@ fun MetricsScreen(
                         history = history,
                         spec = spec,
                         vehicle = cached?.state,
+                        accountLabel = account?.label.orEmpty(),
+                        onSavePrice = { price ->
+                            scope.launch {
+                                repository.updateSpec(vin, spec.copy(energyPricePerUnit = price))
+                            }
+                        },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
@@ -343,10 +368,20 @@ private fun MetricSection(
 }
 
 @Composable
-private fun ChargingFigure(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        // Two lines allowed: enum-ish states ("Not charging") are words, not numbers.
-        Text(value, style = MaterialTheme.typography.titleLarge, maxLines = 2)
+private fun ChargingFigure(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    alignment: Alignment.Horizontal = Alignment.Start,
+) {
+    Column(modifier, horizontalAlignment = alignment) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         Spacer(Modifier.height(2.dp))
         MicroLabel(label)
     }
@@ -572,6 +607,71 @@ private fun DrivingHeatmapCard(
                 }
                 MicroLabel("Today")
             }
+            val last30 = remember(days) { days.takeLast(30) }
+            val cumulative = remember(last30) {
+                var sum = 0.0
+                last30.map { (_, km) ->
+                    sum += km
+                    sum
+                }
+            }
+            val total30Km = cumulative.lastOrNull() ?: 0.0
+            if (total30Km > 0.0) {
+                Spacer(Modifier.height(14.dp))
+                Hairline()
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MicroLabel("30-day cumulative trend")
+                    Text(
+                        "${total30Km.roundToInt()} km",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                val lineColor = scheme.primary
+                val fillTop = scheme.primary.copy(alpha = 0.28f)
+                val fillBottom = scheme.primary.copy(alpha = 0.0f)
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                ) {
+                    val maxVal = total30Km.coerceAtLeast(1.0)
+                    val stepX = if (cumulative.size > 1) size.width / (cumulative.size - 1) else size.width
+                    val topPad = 4.dp.toPx()
+                    val usableH = (size.height - topPad * 2).coerceAtLeast(1f)
+                    val linePath = Path()
+                    val fillPath = Path()
+                    cumulative.forEachIndexed { i, v ->
+                        val x = i * stepX
+                        val y = size.height - topPad - ((v / maxVal).toFloat() * usableH)
+                        if (i == 0) {
+                            linePath.moveTo(x, y)
+                            fillPath.moveTo(x, size.height)
+                            fillPath.lineTo(x, y)
+                        } else {
+                            linePath.lineTo(x, y)
+                            fillPath.lineTo(x, y)
+                        }
+                    }
+                    fillPath.lineTo(size.width, size.height)
+                    fillPath.close()
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(listOf(fillTop, fillBottom)),
+                    )
+                    drawPath(
+                        path = linePath,
+                        color = lineColor,
+                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
+                }
+            }
         }
     }
 }
@@ -582,13 +682,20 @@ private fun RefuelCostCard(
     history: List<VehicleSnapshot>,
     spec: VehicleSpec,
     vehicle: VehicleState?,
+    accountLabel: String,
+    onSavePrice: (Double) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    var showPriceDialog by remember { mutableStateOf(false) }
     val model = vehicle?.name
+    val modelHint = remember(model, accountLabel) {
+        listOfNotNull(model, accountLabel.takeIf { it.isNotBlank() }).joinToString(" ")
+    }
+    val displayModel = accountLabel.takeIf { it.isNotBlank() } ?: model ?: "this model"
     val burnsFuel = vehicle?.burnsFuel ?: false
-    val capacity = remember(model, burnsFuel, spec.tankCapacityLitres) {
-        resolveCapacity(model, spec.tankCapacityLitres, burnsFuel)
+    val capacity = remember(modelHint, burnsFuel, spec.tankCapacityLitres, spec.trim, spec.engine) {
+        resolveCapacity(modelHint, spec.tankCapacityLitres, burnsFuel, trim = spec.trim, engine = spec.engine)
     }
     val events = remember(history) { history.refuelEvents(maxEvents = 6) }
     val consumption = remember(history, capacity) {
@@ -596,17 +703,17 @@ private fun RefuelCostCard(
     }
     // A figure the owner never entered comes from the built-in table for the model.
     val nominalHint = if (spec.tankCapacityLitres == null) {
-        capacity?.let { "the nominal ${it.label} for ${model ?: "this model"}" }
+        capacity?.let { "the nominal ${it.label} for $displayModel" }
     } else null
     val missingSetupNote = when {
         capacity == null ->
-            "Add the tank or battery capacity under Car → Car details to unlock automatic cost/100 km estimates."
+            "Add the tank or battery capacity under Car → Info (i) to unlock automatic cost/100 km estimates."
         spec.energyPricePerUnit == null && nominalHint != null ->
-            "Estimating with $nominalHint — add the fuel or energy price under Car → Car details for cost / 100 km."
+            "Estimating with $nominalHint — tap Set price to unlock cost / 100 km."
         spec.energyPricePerUnit == null ->
-            "Add the fuel or energy price under Car → Car details to unlock automatic cost/100 km estimates."
+            "Tap Set price to unlock automatic cost / 100 km estimates."
         nominalHint != null ->
-            "Estimating with $nominalHint — change it under Car → Car details."
+            "Estimating with $nominalHint — change it under Car → Info (i)."
         else -> null
     }
     val last30Km = remember(history) {
@@ -629,7 +736,16 @@ private fun RefuelCostCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.LocalGasStation, null, Modifier.size(16.dp), tint = scheme.primary)
                 Spacer(Modifier.width(8.dp))
-                MicroLabel("Refuels, charges & cost")
+                MicroLabel("Refuels, charges & cost", modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = { showPriceDialog = true },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Text(
+                        if (spec.energyPricePerUnit == null) "Set price" else "${String.format(Locale.ROOT, "%.2f", spec.energyPricePerUnit)}/${if (burnsFuel) "l" else "kWh"}",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
             Spacer(Modifier.height(12.dp))
             Hairline()
@@ -684,6 +800,42 @@ private fun RefuelCostCard(
                 }
             }
         }
+    }
+
+    if (showPriceDialog) {
+        val unit = if (burnsFuel) "L" else "kWh"
+        var text by remember(spec.energyPricePerUnit) {
+            mutableStateOf(spec.energyPricePerUnit?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "")
+        }
+        val parsed = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+        AlertDialog(
+            onDismissRequest = { showPriceDialog = false },
+            title = { Text("Default price per 1 $unit") },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Price per 1 $unit") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        parsed?.let(onSavePrice)
+                        showPriceDialog = false
+                    },
+                    enabled = parsed != null,
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPriceDialog = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 
@@ -819,14 +971,55 @@ private fun FleetMetricsList(
                         MicroLabel("30-day breakdown by car")
                     }
                     Hairline()
-                    rows.forEach { car ->
+                    val palette = listOf(
+                        scheme.primary,
+                        scheme.tertiary,
+                        scheme.secondary,
+                        Color(0xFF00897B),
+                        Color(0xFF5E8C31),
+                    )
+                    if (total30 > 0.0 && rows.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(scheme.surfaceContainerHighest),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            rows.forEachIndexed { idx, car ->
+                                if (car.km30 > 0.0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight((car.km30 / total30).toFloat().coerceAtLeast(0.03f))
+                                            .fillMaxHeight()
+                                            .background(palette[idx % palette.size]),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    rows.forEachIndexed { idx, car ->
+                        val carColor = palette[idx % palette.size]
                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Bottom,
                             ) {
-                                Text(car.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f, fill = false),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(carColor),
+                                    )
+                                    Text(car.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                                 val meta = buildList {
                                     add("${car.km30.roundToInt()} km (30d)")
                                     car.rangeKm?.let { add("${it.roundToInt()} km range") }
@@ -847,7 +1040,7 @@ private fun FleetMetricsList(
                                             .fillMaxWidth((car.km30 / maxCar30).toFloat().coerceIn(0.06f, 1f))
                                             .fillMaxHeight()
                                             .clip(RoundedCornerShape(5.dp))
-                                            .background(scheme.primary),
+                                            .background(carColor),
                                     )
                                 }
                             }

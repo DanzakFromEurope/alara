@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import com.bettermyskoda.app.BetterMyskodaApplication
 import com.bettermyskoda.app.widget.VehicleWidgetProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 
 /**
  * Background refresh of the vehicles. The repository is quota-aware per API key (one
@@ -26,6 +27,16 @@ class VehicleSyncWorker(
         return try {
             val vin = inputData.getString(KEY_VIN)
             if (vin != null) repository.refreshByVin(vin) else repository.refreshAll()
+            val accounts = repository.accounts.first()
+            val cache = repository.vehicleCache.first()
+            val vinsToCheck = if (vin != null) listOf(vin) else cache.keys.toList()
+            vinsToCheck.forEach { v ->
+                val state = cache[v]?.state ?: return@forEach
+                val label = accounts.find { v in it.vehicleVins }?.label?.takeIf { it.isNotBlank() }
+                    ?: state.name
+                    ?: v
+                SmartAlertManager.evaluate(applicationContext, state, label)
+            }
             VehicleWidgetProvider.requestUpdate(applicationContext)
             Result.success()
         } catch (e: CancellationException) {

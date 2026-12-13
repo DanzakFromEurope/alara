@@ -1,0 +1,186 @@
+package com.bettermyskoda.app.sync
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.bettermyskoda.app.MainActivity
+import com.bettermyskoda.app.R
+import com.bettermyskoda.core.model.VehicleState
+import kotlin.math.roundToInt
+
+data class SmartAlertSettings(
+    val unlockedEnabled: Boolean = false,
+    val unlockedDelayMinutes: Int = 10,
+    val energyEnabled: Boolean = false,
+    val lowEnergyThresholdPercent: Int = 15,
+)
+
+/**
+ * Evaluates cached vehicle snapshots during background sync and posts local notifications
+ * for unlocked cars (after a configurable delay), finished charging sessions, and low
+ * battery/fuel (< 15%). Zero extra API calls.
+ */
+object SmartAlertManager {
+    private const val PREFS_SETTINGS = "smart_alerts_settings"
+    private const val PREFS_STATE = "smart_alerts_state"
+    private const val CHANNEL_ID = "ourskoda_smart_alerts"
+
+    fun loadSettings(context: Context): SmartAlertSettings {
+        val prefs = context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
+        return SmartAlertSettings(
+            unlockedEnabled = prefs.getBoolean("unlocked_enabled", false),
+            unlockedDelayMinutes = prefs.getInt("unlocked_delay_min", 10),
+            energyEnabled = prefs.getBoolean("energy_enabled", false),
+            lowEnergyThresholdPercent = prefs.getInt("low_energy_pct", 15),
+        )
+    }
+
+    fun saveSettings(context: Context, settings: SmartAlertSettings) {
+        context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE).edit()
+            .putBoolean("unlocked_enabled", settings.unlockedEnabled)
+            .putInt("unlocked_delay_min", settings.unlockedDelayMinutes)
+            .putBoolean("energy_enabled", settings.energyEnabled)
+            .putInt("low_energy_pct", settings.lowEnergyThresholdPercent)
+            .apply()
+    }
+
+    fun evaluate(context: Context, vehicle: VehicleState, label: String) {
+        val settings = loadSettings(context)
+        if (!settings.unlockedEnabled && !settings.energyEnabled) return
+        if (!hasNotificationPermission(context)) return
+
+        ensureChannel(context)
+        val statePrefs = context.getSharedPreferences(PREFS_STATE, Context.MODE_PRIVATE)
+        val editor = statePrefs.edit()
+        val now = System.currentTimeMillis()
+        val vin = vehicle.vin
+
+        // 1. Unlocked car alert (with configurable delay after parking)
+        if (settings.unlockedEnabled) {
+            val isUnlocked = vehicle.status?.overall?.get("locked")?.equals("NO", ignoreCase = true) == true
+            val isParked = vehicle.parkingPosition?.state != "IN_MOTION"
+            val firstKey = "unlocked_since_$vin"
+            val notifiedKey = "unlocked_notified_$vin"
+            if (isUnlocked && isParked) {
+                val firstSeen = statePrefs.getLong(firstKey, 0L).let { if (it == 0L) now else it }
+                if (statePrefs.getLong(firstKey, 0L) == 0L) editor.putLong(firstKey, firstSeen)
+                val elapsedMs = now - firstSeen
+                val delayMs = settings.unlockedDelayMinutes * 60_000L
+                val alreadyNotified = statePrefs.getBoolean(notifiedKey, false)
+                if (elapsedMs >= delayMs && !alreadyNotified) {
+                    postNotification(
+                        context = context,
+                        id = (vin.hashCode() and 0x0FFF) + 1000,
+                        title = "$label is unlocked",
+                        body = "Left unlocked for at least ${settings.unlockedDelayMinutes} min.",
+                    )
+                    editor.putBoolean(notifiedKey, true)
+                }
+            } else {
+                editor.remove(firstKey)
+                editor.putBoolean(notifiedKey, false)
+            }
+        }
+
+        // 2. Charging finished & low battery/fuel (< 15%) alerts
+        if (settings.energyEnabled) {
+            val chargingState = vehicle.charging?.state?.uppercase()
+            val lastChargingKey = "last_charging_$vin"
+            val prevCharging = statePrefs.getString(lastChargingKey, null)
+            val wasCharging = prevCharging == "CHARGING"
+            val isFinished = chargingState in setOf("READY_FOR_CHARGING", "CONSERVATION", "CHARGE_PURPOSE_REACHED_CONSERVATION", "NOT_CHARGING")
+            val soc = vehicle.charging?.batterySocInPercent
+            val target = vehicle.charging?.targetSocInPercent
+            if (wasCharging && isFinished && (target == null || (soc != null && soc >= target - 1))) {
+                val socText = soc?.let { " ($it%)" } ?: ""
+                postNotification(
+                    context = context,
+                    id = (vin.hashCode() and 0x0FFF) + 2000,
+                    title = "$label finished charging",
+                    body = "Battery is ready$socText.",
+                )
+            }
+            if (chargingState != null) editor.putString(lastChargingKey, chargingState)
+
+            // Low energy (< 15%)
+            val engine = vehicle.fuelStatus?.primaryEngine ?: vehicle.fuelStatus?.secondaryEngine
+            val isElectric = engine?.engineType == "ELECTRIC" || vehicle.charging?.batterySocInPercent != null
+            val pct = if (isElectric) {
+                engine?.stateOfChargeInPercent ?: vehicle.charging?.batterySocInPercent?.toDouble()
+            } else {
+                engine?.fuelLevelInPercent
+            }
+            val lowKey = "low_notified_$vin"
+            val threshold = settings.lowEnergyThresholdPercent.toDouble()
+            if (pct != null && pct < threshold) {
+                if (!statePrefs.getBoolean(lowKey, false)) {
+                    val kind = if (isElectric) "Battery" else "Fuel"
+                    postNotification(
+                        context = context,
+                        id = (vin.hashCode() and 0x0FFF) + 3000,
+                        title = "$label: low ${kind.lowercase()}",
+                        body = "$kind is at ${pct.roundToInt()}% (below ${settings.lowEnergyThresholdPercent}%).",
+                    )
+                    editor.putBoolean(lowKey, true)
+                }
+            } else if (pct != null && pct >= threshold + 5.0) {
+                editor.putBoolean(lowKey, false)
+            }
+        }
+
+        editor.apply()
+    }
+
+    private fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Smart vehicle alerts",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Unlocked car reminders, finished charging, and low battery/fuel alerts."
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun postNotification(context: Context, id: Int, title: String, body: String) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            id,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(id, notification)
+        }
+    }
+}

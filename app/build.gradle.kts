@@ -12,8 +12,8 @@ android {
         applicationId = "com.bettermyskoda.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 8
+        versionName = "0.8.0-beta.1"
     }
 
     buildTypes {

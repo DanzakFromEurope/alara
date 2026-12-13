@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.bettermyskoda.core.data.VehicleRepository
 import com.bettermyskoda.core.model.ApiException
 import com.bettermyskoda.core.model.ProblemTypes
+import com.bettermyskoda.core.model.VehicleSpec
 import com.bettermyskoda.core.model.VinValidator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -25,6 +26,18 @@ class OnboardingViewModel(
 
     fun onLabelChange(value: String) {
         state = state.copy(label = value)
+    }
+
+    fun onTrimChange(value: String) {
+        state = state.copy(trim = value)
+    }
+
+    fun onEngineChange(value: String) {
+        state = state.copy(engine = value)
+    }
+
+    fun onDrivetrainChange(value: String) {
+        state = state.copy(drivetrain = value)
     }
 
     fun onApiKeyChange(value: String) {
@@ -83,6 +96,14 @@ class OnboardingViewModel(
             state = state.copy(isSaving = true, error = null)
             try {
                 repository.addAccount(state.label, state.apiKey, okVins, lastKeyExpiry)
+                val combinedEngine = listOf(state.engine.trim(), state.drivetrain.trim())
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                val spec = VehicleSpec(
+                    trim = state.trim.trim().takeIf { it.isNotBlank() },
+                    engine = combinedEngine.takeIf { it.isNotBlank() },
+                )
+                okVins.forEach { vin -> repository.updateSpec(vin, spec) }
                 state = state.copy(isSaving = false, saved = true)
             } catch (e: CancellationException) {
                 throw e
@@ -113,14 +134,24 @@ data class OnboardingState(
     val apiKey: String = "",
     val vinsText: String = "",
     val checks: List<VinCheck> = emptyList(),
+    val trim: String = "",
+    val engine: String = "",
+    val drivetrain: String = "",
     val isVerifying: Boolean = false,
     val isSaving: Boolean = false,
     val saved: Boolean = false,
     val error: String? = null,
 ) {
     val parsedVins: List<String> get() = VinValidator.parseCandidates(vinsText)
+    val isVerified: Boolean get() = checks.any { it.status == VinCheckStatus.OK }
     val canVerify: Boolean get() = apiKey.isNotBlank() && parsedVins.isNotEmpty() && !isVerifying
-    val canSave: Boolean get() = checks.any { it.status == VinCheckStatus.OK } && !isSaving && !saved
+    val canSave: Boolean
+        get() = isVerified &&
+            trim.isNotBlank() &&
+            engine.isNotBlank() &&
+            drivetrain.isNotBlank() &&
+            !isSaving &&
+            !saved
 }
 
 data class VinCheck(
