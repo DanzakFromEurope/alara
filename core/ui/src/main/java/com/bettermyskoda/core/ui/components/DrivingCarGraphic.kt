@@ -310,11 +310,11 @@ fun DrivingCarStage(
         // to stay out of the way of whatever comes next.
         val driveOutMs = ((driveOutDistPx / (speedPxPerSec * 7f)) * 1000f).roundToInt().coerceIn(220, 420)
         // Swipes use two speeds, both measured over the short right-hand distance: the car rolls in
-        // over it in 0.78 s and leaves over it in 0.2 s, so the departure is nearly 4x quicker.
+        // over it in 1.17 s and leaves over it in 0.2 s, so the departure is nearly 6x quicker.
         // The opposite direction gets proportionally longer because the distance differs: to the
         // right only the nose has to clear the edge, to the left the whole body has to.
         val distanceRatio = driveOutDistPx / driveInDistPx
-        val arriveFromRightMs = 780
+        val arriveFromRightMs = 1170
         val leaveToRightMs = 200
         val arriveFromLeftMs = (arriveFromRightMs * distanceRatio).roundToInt()
         val leaveToLeftMs = (leaveToRightMs * distanceRatio).roundToInt()
