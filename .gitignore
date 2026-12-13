@@ -13,3 +13,4 @@ captures/
 .externalNativeBuild/
 .cxx/
 tools/mock-api/keys.local.json
+tools/mock-api/renders/

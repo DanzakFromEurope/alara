@@ -17,6 +17,9 @@ Mirrors the real API's observable behavior:
     429 `vehicle-not-accepting-requests` when the car is not accepting,
     400 `invalid-spin` when a requiresSpin command gets a wrong S-PIN
   * problem+json error bodies with full-URI `type` (like the real API)
+  * `GET /renders/{vin}.png` serves each car's official render from `renders/`
+    (populate it with `fetch-renders.sh`) and `renderUrl` points at it; the images
+    need no auth and cost no quota, matching the real API's blob URLs
 
 Mock-only control endpoints (no auth, not quota-counted):
   GET  /__control/state                     dump cars + quota
@@ -46,6 +49,13 @@ from urllib.parse import parse_qs, urlparse
 
 BASE_DIR = Path(__file__).parent
 PROBLEM_BASE = "https://public.api.connect.skoda-auto.cz/problems/"
+RENDER_DIR = BASE_DIR / "renders"
+RENDER_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
 
 config = json.loads((BASE_DIR / "mock-data.json").read_text())
 local_keys = BASE_DIR / "keys.local.json"
@@ -63,6 +73,23 @@ state = {
     "pending": [],
 }
 lock = threading.Lock()
+
+
+def attach_renders():
+    """Points each car at its render file, when one was downloaded into renders/.
+
+    The path stays relative so it can be expanded against the request's Host — the
+    emulator reaches the mock as 10.0.2.2, the host itself as 127.0.0.1. Returns how
+    many cars got an image; the rest keep the `renderUrl` from mock-data.json (null).
+    """
+    attached = 0
+    for vin, car in state["cars"].items():
+        for ext in RENDER_TYPES:
+            if (RENDER_DIR / f"{vin}{ext}").is_file():
+                car["renderUrl"] = f"/renders/{vin}{ext}"
+                attached += 1
+                break
+    return attached
 
 
 def now_iso():
@@ -173,6 +200,7 @@ IDENTITY_KEYS = ["vin", "name", "licensePlate", "renderUrl"]
 ASLEEP_ERRORS = ["VEHICLE_STATUS_DISABLED", "FUEL_STATUS_DISABLED", "ODOMETER_DISABLED", "PARKING_POSITION_DISABLED"]
 
 VEHICLE_RE = re.compile(r"^/api/v1/vehicles/([A-Z0-9]{17})$")
+RENDER_RE = re.compile(r"^/renders/([A-Z0-9]{17}\.(?:png|jpe?g|webp))$")
 COMMAND_RE = re.compile(
     r"^/api/v1/vehicles/([A-Z0-9]{17})/"
     r"(charging/start|charging/stop|charging/current|charging/limit|charging/mode|"
@@ -224,6 +252,28 @@ class Handler(BaseHTTPRequestHandler):
             return json.loads(self.rfile.read(length))
         except json.JSONDecodeError:
             return None
+
+    def absolute_url(self, value):
+        """Expands a mock-relative path (e.g. /renders/<vin>.png) against the request Host."""
+        if not value or not value.startswith("/"):
+            return value
+        host = self.headers.get("Host") or f"127.0.0.1:{self.server.server_port}"
+        return f"http://{host}{value}"
+
+    def send_render(self, name):
+        """Serves a car render from renders/ — no auth and no quota, like the blob CDN."""
+        path = RENDER_DIR / name
+        if not path.is_file():
+            self.send_problem(404, "not-found", "Not Found", "Unknown render.", {})
+            return
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", RENDER_TYPES[path.suffix.lower()])
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "public, max-age=2592000")
+        self.end_headers()
+        self.wfile.write(body)
+        print(f"GET /renders/{name} -> 200 ({len(body)} bytes)")
 
     def auth(self, vin):
         """Returns (key_info, error_response_sent). Consumes no quota on failure."""
@@ -286,6 +336,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/docs" or path == "/":
             self.send_json(200, {"mock": "MySkoda Public API mock", "vehicles": list(state["cars"].keys()), "control": "/__control/state"})
             return
+        m = RENDER_RE.match(path)
+        if m:
+            self.send_render(m.group(1))
+            return
         m = VEHICLE_RE.match(path)
         if not m:
             self.send_problem(404, "not-found", "Not Found", "Unknown path.", {})
@@ -331,6 +385,8 @@ class Handler(BaseHTTPRequestHandler):
             for k in SECTION_KEYS:
                 if k in car:
                     vehicle[k] = car[k]
+        if "renderUrl" in vehicle:
+            vehicle["renderUrl"] = self.absolute_url(vehicle["renderUrl"])
         body = {"vehicle": vehicle}
         if errors:
             body["errors"] = errors
@@ -443,10 +499,13 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
+    attached = attach_renders()
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     print(f"Mock MySkoda API on http://0.0.0.0:{port}  (emulator: http://10.0.2.2:{port}/)")
     print(f"cars: {list(state['cars'].keys())}  limit: {LIMIT}/{WINDOW}s  command delay: {DELAY}s")
     print(f"keys: {len(config['keys'])} loaded" + (" (incl. keys.local.json)" if local_keys.exists() else ""))
+    print(f"renders: {attached}/{len(state['cars'])} car(s) served from {RENDER_DIR.name}/"
+          + ("" if attached else " — run fetch-renders.sh to add images"))
     server.serve_forever()
 
 

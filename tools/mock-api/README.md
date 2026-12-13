@@ -8,6 +8,7 @@ to develop better-myskoda without spending real quota or touching real cars.
 ```
 python3 tools/mock-api/server.py 8080        # from the repo root, foreground
 ./tools/mock-api/gen-local-keys.sh           # optional: make the app's real keys work too
+./tools/mock-api/fetch-renders.sh            # optional: real car images instead of a placeholder
 ```
 
 To keep it running across shell sessions on macOS, a launchd agent is set up at
@@ -38,6 +39,27 @@ From the host itself use `http://127.0.0.1:8080/`.
   429 `vehicle-not-accepting-requests` when `acceptingRequests=false`,
   400 `invalid-spin` for a wrong S-PIN on `requiresSpin` ops
 - problem+json errors with full-URI `type` (the app matches with `endsWith`)
+- `GET /renders/{vin}.png` serves the car's official render and `renderUrl` points at it
+
+## Renders
+
+The app draws a car from `renderUrl`; with no image it falls back to a placeholder. To
+show the real cars, put the official renders in `renders/`:
+
+```
+./tools/mock-api/fetch-renders.sh
+```
+
+It reads the VINs from `mock-data.json`, calls `GET /api/v1/vehicles/{vin}?include=info`
+once per car with the key from `~/.config/better-myskoda/keys/<VIN>.key` (1 request per
+key, so a 50/h limit is never a concern), and downloads each `renderUrl` to
+`renders/<VIN>.png`. The blob CDN itself costs no quota.
+
+`renders/` is gitignored (~1 MB per car, Skoda's assets). At startup the server points
+every car with a matching file at `/renders/<VIN>.png`, expanding it to an absolute URL
+against the request's `Host` (so the emulator gets `http://10.0.2.2:8080/renders/...`).
+The images are served without auth and without consuming quota, like the real CDN. Cards
+without a file keep `renderUrl: null` and the app's placeholder.
 
 ## Control endpoints (mock-only, no auth/quota)
 
