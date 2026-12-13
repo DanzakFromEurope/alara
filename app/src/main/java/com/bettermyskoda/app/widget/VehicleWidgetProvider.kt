@@ -13,11 +13,14 @@ import androidx.work.Constraints
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.bettermyskoda.app.BetterMyskodaApplication
 import com.bettermyskoda.app.MainActivity
 import com.bettermyskoda.app.R
 import com.bettermyskoda.app.sync.VehicleSyncWorker
 import com.bettermyskoda.core.common.formatEpochMs
+import com.bettermyskoda.core.model.VehicleState
+import com.bettermyskoda.core.model.VinValidator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,9 +29,11 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * 4x2 home screen widget showing the selected vehicle's cached range, fuel/battery %,
- * mileage, and lock state — zero extra API calls on draw. Tapping refresh enqueues a
- * quota-aware [VehicleSyncWorker] run.
+ * 4x2 home screen widget showing one cached vehicle card. The footer chevrons step
+ * through the added cars (the choice is remembered in settings), so the card keeps its
+ * full-bleed layout — widget collections such as StackView would swallow the card's own
+ * taps. Drawing costs no API requests; tapping refresh enqueues a quota-aware
+ * [VehicleSyncWorker] run for the car on screen only.
  */
 class VehicleWidgetProvider : AppWidgetProvider() {
 
@@ -49,15 +54,51 @@ class VehicleWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_REFRESH) {
-            val request = OneTimeWorkRequestBuilder<VehicleSyncWorker>()
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build(),
-                )
-                .build()
-            WorkManager.getInstance(context).enqueue(request)
+        when (intent.action) {
+            ACTION_REFRESH -> refreshShownCar(context)
+            ACTION_PAGE -> pageTo(context, intent.getIntExtra(EXTRA_STEP, 0))
+        }
+    }
+
+    private fun refreshShownCar(context: Context) {
+        val pending = goAsync()
+        scope.launch {
+            try {
+                // Only the car on screen, so the other keys keep their quota.
+                val vin = widgetState(context)?.vin
+                if (vin != null) {
+                    val request = OneTimeWorkRequestBuilder<VehicleSyncWorker>()
+                        .setConstraints(
+                            Constraints.Builder()
+                                .setRequiredNetworkType(NetworkType.CONNECTED)
+                                .build(),
+                        )
+                        .setInputData(workDataOf(VehicleSyncWorker.KEY_VIN to vin))
+                        .build()
+                    WorkManager.getInstance(context).enqueue(request)
+                }
+            } finally {
+                pending.finish()
+            }
+            requestUpdate(context)
+        }
+    }
+
+    private fun pageTo(context: Context, step: Int) {
+        if (step == 0) return
+        val pending = goAsync()
+        scope.launch {
+            try {
+                val state = widgetState(context)
+                val repo = (context.applicationContext as? BetterMyskodaApplication)
+                    ?.container?.vehicleRepository
+                if (repo != null && state != null && state.vins.size > 1) {
+                    val index = state.vins.indexOf(state.vin).coerceAtLeast(0)
+                    repo.setWidgetVehicleVin(state.vins[(index + step).mod(state.vins.size)])
+                }
+            } finally {
+                pending.finish()
+            }
             requestUpdate(context)
         }
     }
@@ -67,41 +108,37 @@ class VehicleWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         widgetIds: IntArray,
     ) {
-        val app = context.applicationContext as? BetterMyskodaApplication ?: return
-        val repo = app.container.vehicleRepository
-        val accounts = repo.accounts.first()
-        val cache = repo.vehicleCache.first()
-        val lastVin = repo.lastVehicleVin.first()
-
-        val vin = lastVin?.takeIf { it in cache } ?: cache.keys.firstOrNull()
-        val vehicle = vin?.let { cache[it]?.state }
-        val account = accounts.find { vin != null && vin in it.vehicleVins }
-
+        val state = widgetState(context) ?: return
+        val vehicle = state.vehicle
         val views = RemoteViews(context.packageName, R.layout.widget_vehicle)
 
-        // Tap card -> open app
+        // Tap card -> open app on the car that is on screen
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (state.vin != null) putExtra(EXTRA_VIN, state.vin)
         }
-        val openPi = PendingIntent.getActivity(
-            context,
-            0,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        views.setOnClickPendingIntent(
+            R.id.widget_root,
+            PendingIntent.getActivity(
+                context,
+                0,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ),
         )
-        views.setOnClickPendingIntent(R.id.widget_root, openPi)
 
-        // Tap refresh -> trigger quota-aware background sync
-        val refreshIntent = Intent(context, VehicleWidgetProvider::class.java).apply {
-            action = ACTION_REFRESH
+        // Tap refresh -> quota-aware sync of the shown car
+        views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshIntent(context))
+
+        if (state.vins.size > 1) {
+            val index = state.vins.indexOf(state.vin).coerceAtLeast(0)
+            views.setViewVisibility(R.id.widget_pager, View.VISIBLE)
+            views.setTextViewText(R.id.widget_page_label, "${index + 1}/${state.vins.size}")
+            views.setOnClickPendingIntent(R.id.widget_prev, pageIntent(context, -1, 2))
+            views.setOnClickPendingIntent(R.id.widget_next, pageIntent(context, 1, 3))
+        } else {
+            views.setViewVisibility(R.id.widget_pager, View.GONE)
         }
-        val refreshPi = PendingIntent.getBroadcast(
-            context,
-            1,
-            refreshIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPi)
 
         if (vehicle == null) {
             views.setTextViewText(R.id.widget_car_name, "OurSkoda")
@@ -111,7 +148,7 @@ class VehicleWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_mileage_value, "—")
             views.setTextViewText(R.id.widget_updated, "Open app to add a vehicle")
         } else {
-            val title = account?.label?.takeIf { it.isNotBlank() } ?: vehicle.name ?: vehicle.vin
+            val title = state.accountLabel?.takeIf { it.isNotBlank() } ?: vehicle.name ?: vehicle.vin
             views.setTextViewText(R.id.widget_car_name, title)
 
             val lockedRaw = vehicle.status?.overall?.get("locked")?.uppercase()
@@ -164,8 +201,69 @@ class VehicleWidgetProvider : AppWidgetProvider() {
         widgetIds.forEach { id -> manager.updateAppWidget(id, views) }
     }
 
+    private fun refreshIntent(context: Context): PendingIntent {
+        val intent = Intent(context, VehicleWidgetProvider::class.java).apply {
+            action = ACTION_REFRESH
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            1,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun pageIntent(context: Context, step: Int, requestCode: Int): PendingIntent {
+        val intent = Intent(context, VehicleWidgetProvider::class.java).apply {
+            action = ACTION_PAGE
+            putExtra(EXTRA_STEP, step)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /**
+     * Cars the widget can show (account order) plus the one on screen: the paged VIN when
+     * it still exists, else the car last opened in the app, else the first one.
+     */
+    private suspend fun widgetState(context: Context): WidgetState? {
+        val app = context.applicationContext as? BetterMyskodaApplication ?: return null
+        val repo = app.container.vehicleRepository
+        val accounts = repo.accounts.first()
+        val cache = repo.vehicleCache.first()
+        val vins = accounts.flatMap { account -> account.vehicleVins.map(VinValidator::normalize) }.distinct()
+        val vin = repo.widgetVehicleVin.first()?.takeIf { it in vins }
+            ?: repo.lastVehicleVin.first()?.takeIf { it in vins }
+            ?: vins.firstOrNull()
+        val account = accounts.find { account ->
+            vin != null && account.vehicleVins.any { VinValidator.normalize(it) == vin }
+        }
+        return WidgetState(
+            vins = vins,
+            vin = vin,
+            vehicle = vin?.let { cache[it]?.state },
+            accountLabel = account?.label,
+        )
+    }
+
+    private data class WidgetState(
+        val vins: List<String>,
+        val vin: String?,
+        val vehicle: VehicleState?,
+        val accountLabel: String?,
+    )
+
     companion object {
+        /** VIN the widget's card opens, so a tap lands on the car whose data is shown. */
+        const val EXTRA_VIN = "com.bettermyskoda.app.widget.EXTRA_VIN"
+
         private const val ACTION_REFRESH = "com.bettermyskoda.app.widget.ACTION_REFRESH"
+        private const val ACTION_PAGE = "com.bettermyskoda.app.widget.ACTION_PAGE"
+        private const val EXTRA_STEP = "step"
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         /** Triggers an immediate redraw of all active OurSkoda home screen widgets. */

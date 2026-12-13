@@ -8,9 +8,13 @@ import com.bettermyskoda.app.widget.VehicleWidgetProvider
 import kotlinx.coroutines.CancellationException
 
 /**
- * Periodic background refresh of all vehicles. The repository is quota-aware per API
- * key (one key per car; observed 50 req/h, but the limit may change without notice),
- * so accounts with an exhausted quota are skipped and served from cache.
+ * Background refresh of the vehicles. The repository is quota-aware per API key (one
+ * key per car; observed 50 req/h, but the limit may change without notice), so
+ * accounts with an exhausted quota are skipped and served from cache.
+ *
+ * The widget passes the VIN it displays in [KEY_VIN]; that run refreshes only that car,
+ * so a manually pulled widget update costs one request instead of one per vehicle.
+ * Without input data (the periodic sync) every vehicle is refreshed.
  */
 class VehicleSyncWorker(
     appContext: Context,
@@ -20,7 +24,8 @@ class VehicleSyncWorker(
     override suspend fun doWork(): Result {
         val repository = (applicationContext as BetterMyskodaApplication).container.vehicleRepository
         return try {
-            repository.refreshAll()
+            val vin = inputData.getString(KEY_VIN)
+            if (vin != null) repository.refreshByVin(vin) else repository.refreshAll()
             VehicleWidgetProvider.requestUpdate(applicationContext)
             Result.success()
         } catch (e: CancellationException) {
@@ -30,7 +35,10 @@ class VehicleSyncWorker(
         }
     }
 
-    private companion object {
-        const val MAX_RETRIES = 3
+    companion object {
+        /** VIN to refresh; when absent every vehicle is refreshed. */
+        const val KEY_VIN = "vin"
+
+        private const val MAX_RETRIES = 3
     }
 }

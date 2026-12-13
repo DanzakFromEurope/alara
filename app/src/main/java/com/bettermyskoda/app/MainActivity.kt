@@ -1,5 +1,6 @@
 package com.bettermyskoda.app
 
+import android.content.Intent
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -12,20 +13,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bettermyskoda.app.navigation.BetterMyskodaApp
+import com.bettermyskoda.app.widget.VehicleWidgetProvider
 import com.bettermyskoda.core.model.ThemeMode
 import com.bettermyskoda.core.ui.theme.BetterMyskodaTheme
 
 class MainActivity : ComponentActivity() {
 
+    /** VIN requested by a widget card tap; consumed by the nav host as its start car. */
+    private var requestedVin by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        requestedVin = intent?.getStringExtra(VehicleWidgetProvider.EXTRA_VIN)
         val container = (application as BetterMyskodaApplication).container
         setContent {
             val themeMode by container.vehicleRepository.themeMode
@@ -53,9 +61,15 @@ class MainActivity : ComponentActivity() {
                         .systemBarsPadding(),
                     color = background,
                 ) {
-                    BetterMyskodaApp(container)
+                    BetterMyskodaApp(container, startVin = requestedVin)
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        requestedVin = intent.getStringExtra(VehicleWidgetProvider.EXTRA_VIN)
     }
 }

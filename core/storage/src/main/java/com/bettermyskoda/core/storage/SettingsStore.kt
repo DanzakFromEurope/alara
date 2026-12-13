@@ -58,6 +58,15 @@ class SettingsStore(
         context.dataStore.edit { prefs -> prefs[LAST_VEHICLE_VIN_KEY] = vin }
     }
 
+    /** VIN paged to on the home screen widget; null until the chevrons are used. */
+    val widgetVehicleVin: Flow<String?> = prefsFlow
+        .map { prefs -> prefs[WIDGET_VEHICLE_VIN_KEY]?.takeIf { it.isNotBlank() } }
+        .flowOn(dispatchers.io)
+
+    suspend fun setWidgetVehicleVin(vin: String) = withContext(dispatchers.io) {
+        context.dataStore.edit { prefs -> prefs[WIDGET_VEHICLE_VIN_KEY] = vin }
+    }
+
     /** Light/dark/system appearance choice; unknown or missing values fall back to System. */
     val themeMode: Flow<ThemeMode> = prefsFlow
         .map { prefs ->
@@ -75,6 +84,7 @@ class SettingsStore(
         const val DEFAULT_API_BASE_URL = "https://public.api.connect.skoda-auto.cz/"
         private val API_BASE_URL_KEY = stringPreferencesKey("api_base_url")
         private val LAST_VEHICLE_VIN_KEY = stringPreferencesKey("last_vehicle_vin")
+        private val WIDGET_VEHICLE_VIN_KEY = stringPreferencesKey("widget_vehicle_vin")
         private val THEME_MODE_KEY = stringPreferencesKey("theme_mode")
         private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
     }

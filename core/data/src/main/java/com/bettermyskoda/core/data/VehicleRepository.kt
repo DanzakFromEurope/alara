@@ -100,6 +100,13 @@ class VehicleRepository(
         settingsStore.setLastVehicleVin(vin)
     }
 
+    /** VIN the home screen widget is paged to; independent of the app's selected car. */
+    val widgetVehicleVin: Flow<String?> = settingsStore.widgetVehicleVin
+
+    suspend fun setWidgetVehicleVin(vin: String) = withContext(dispatchers.io) {
+        settingsStore.setWidgetVehicleVin(vin)
+    }
+
     /** Light/dark/system appearance choice. */
     val themeMode: Flow<ThemeMode> = settingsStore.themeMode
 
@@ -228,23 +235,32 @@ class VehicleRepository(
         accounts.flatMap { account ->
             account.vehicleVins.map { vin ->
                 async(dispatchers.io) {
-                    when (val outcome = refreshVehicle(account, vin)) {
-                        is RefreshOutcome.Fresh ->
-                            VehicleLoadResult.Success(outcome.cached.state.vin, account.id, outcome.cached.state.toInfo(account.id))
-                        is RefreshOutcome.RateLimited ->
-                            VehicleLoadResult.RateLimited(
-                                VinValidator.normalize(vin),
-                                account.id,
-                                outcome.quota,
-                                outcome.cached?.state?.toInfo(account.id),
-                            )
-                        is RefreshOutcome.Error ->
-                            VehicleLoadResult.Failure(VinValidator.normalize(vin), account.id, outcome.error)
-                    }
+                    refreshVehicle(account, vin).toLoadResult(account.id)
                 }
             }
         }
     }.awaitAll()
+
+    /**
+     * Refreshes a single VIN, used by the home screen widget so that only the key of
+     * the displayed car spends quota. Returns null when no account owns the VIN.
+     */
+    suspend fun refreshByVin(rawVin: String): VehicleLoadResult? {
+        val vin = VinValidator.normalize(rawVin)
+        val account = accounts.first()
+            .find { account -> account.vehicleVins.any { VinValidator.normalize(it) == vin } }
+            ?: return null
+        return refreshVehicle(account, vin).toLoadResult(account.id)
+    }
+
+    private fun RefreshOutcome.toLoadResult(accountId: String): VehicleLoadResult = when (this) {
+        is RefreshOutcome.Fresh ->
+            VehicleLoadResult.Success(cached.state.vin, accountId, cached.state.toInfo(accountId))
+        is RefreshOutcome.RateLimited ->
+            VehicleLoadResult.RateLimited(vin, accountId, quota, cached?.state?.toInfo(accountId))
+        is RefreshOutcome.Error ->
+            VehicleLoadResult.Failure(vin, accountId, error)
+    }
 
     /**
      * Sends a remote command to one vehicle (202 = accepted, applied asynchronously by
