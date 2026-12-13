@@ -50,6 +50,7 @@ object SmartAlertManager {
             .putBoolean("energy_enabled", settings.energyEnabled)
             .putInt("low_energy_pct", settings.lowEnergyThresholdPercent)
             .apply()
+        com.bettermyskoda.app.BetterMyskodaApplication.scheduleBackgroundSync(context)
     }
 
     fun evaluate(context: Context, vehicle: VehicleState, label: String) {

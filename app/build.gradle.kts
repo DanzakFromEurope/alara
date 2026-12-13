@@ -3,6 +3,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val gitShortSha: String = providers.exec {
+    commandLine("git", "rev-parse", "--short", "HEAD")
+}.standardOutput.asText.map { it.trim() }.orElse("dev").get()
+
 android {
     namespace = "com.bettermyskoda.app"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -12,8 +16,8 @@ android {
         applicationId = "com.bettermyskoda.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 8
-        versionName = "0.8.0-beta.1"
+        versionCode = 9
+        versionName = "0.6.0 ($gitShortSha)"
     }
 
     buildTypes {

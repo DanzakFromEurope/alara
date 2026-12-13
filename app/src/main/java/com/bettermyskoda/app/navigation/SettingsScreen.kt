@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -79,6 +81,7 @@ fun SettingsScreen(
 ) {
     val listState = rememberLazyListState()
     Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
         topBar = { ScreenTitle("Settings", caption = "App & accounts") },
     ) { padding ->
         Box(
@@ -103,7 +106,7 @@ fun SettingsScreen(
                         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
                             Text("OurSkoda", style = MaterialTheme.typography.titleLarge)
                             Spacer(Modifier.height(3.dp))
-                            MicroLabel("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                            MicroLabel("Version ${BuildConfig.VERSION_NAME}")
                             Spacer(Modifier.height(12.dp))
                             Hairline()
                             Spacer(Modifier.height(10.dp))
@@ -130,21 +133,25 @@ fun SettingsScreen(
                                 .padding(horizontal = 20.dp, vertical = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                Icons.Default.Garage,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("Garage", style = MaterialTheme.typography.titleLarge)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.Garage,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("Garage", style = MaterialTheme.typography.titleLarge)
+                                }
+                                Spacer(Modifier.height(6.dp))
                                 Text(
                                     "Manage your cars, API keys, and add vehicles",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            Spacer(Modifier.width(8.dp))
                             Icon(
                                 Icons.Default.ChevronRight,
                                 contentDescription = null,

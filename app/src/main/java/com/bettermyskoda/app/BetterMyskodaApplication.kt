@@ -8,6 +8,8 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import android.content.Context
+import com.bettermyskoda.app.sync.SmartAlertManager
 import com.bettermyskoda.app.sync.VehicleSyncWorker
 import java.util.concurrent.TimeUnit
 
@@ -41,13 +43,25 @@ class BetterMyskodaApplication : Application() {
      * repository skips keys whose quota is exhausted.
      */
     private fun enqueuePeriodicSync() {
-        val request = PeriodicWorkRequestBuilder<VehicleSyncWorker>(30, TimeUnit.MINUTES)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .build()
-        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-            VehicleSyncWorker::class.java.simpleName,
-            ExistingPeriodicWorkPolicy.KEEP,
-            request,
-        )
+        scheduleBackgroundSync(this)
+    }
+
+    companion object {
+        /**
+         * Background refresh every 15 minutes when Smart alerts are enabled, otherwise every
+         * 30 minutes. Respects per-key API quota.
+         */
+        fun scheduleBackgroundSync(context: Context) {
+            val alerts = SmartAlertManager.loadSettings(context)
+            val intervalMinutes = if (alerts.unlockedEnabled || alerts.energyEnabled) 15L else 30L
+            val request = PeriodicWorkRequestBuilder<VehicleSyncWorker>(intervalMinutes, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                VehicleSyncWorker::class.java.simpleName,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                request,
+            )
+        }
     }
 }

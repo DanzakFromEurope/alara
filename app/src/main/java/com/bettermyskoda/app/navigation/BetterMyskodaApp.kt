@@ -2,11 +2,15 @@ package com.bettermyskoda.app.navigation
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -152,7 +156,9 @@ fun BetterMyskodaApp(container: AppContainer, startVin: String? = null) {
         return
     }
 
-    Scaffold { padding ->
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    ) { padding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -161,6 +167,10 @@ fun BetterMyskodaApp(container: AppContainer, startVin: String? = null) {
             NavHost(
                 navController = navController,
                 startDestination = start,
+                enterTransition = { fadeIn(tween(180)) },
+                exitTransition = { fadeOut(tween(180)) },
+                popEnterTransition = { fadeIn(tween(180)) },
+                popExitTransition = { fadeOut(tween(180)) },
                 modifier = Modifier.fillMaxSize(),
             ) {
             composable(ROUTE_GARAGE) {
@@ -363,10 +373,15 @@ private fun FloatingTabItem(
             modifier = Modifier.size(width = 52.dp, height = 34.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
+                val iconSize = when (icon) {
+                    Icons.Default.Build -> 20.dp
+                    Icons.Default.BarChart -> 24.dp
+                    else -> 22.dp
+                }
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(iconSize),
                     tint = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
                 )
             }

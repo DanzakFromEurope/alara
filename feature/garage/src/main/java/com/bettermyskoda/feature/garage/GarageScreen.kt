@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -57,6 +59,7 @@ fun GarageScreen(
 
     val carCount = state.vehicles.size
     Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             ScreenTitle(
                 title = "Garage",
@@ -74,7 +77,7 @@ fun GarageScreen(
         },
     ) { padding ->
         PullToRefreshBox(
-            isRefreshing = state.isRefreshing,
+            isRefreshing = state.isRefreshing && state.vehicles.isNotEmpty(),
             onRefresh = viewModel::refresh,
             modifier = Modifier
                 .fillMaxSize()

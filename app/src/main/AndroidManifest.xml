@@ -8,6 +8,7 @@
     <application
         android:name=".BetterMyskodaApplication"
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false"
         android:icon="@mipmap/ic_launcher"
         android:label="OurSkoda"
         android:roundIcon="@mipmap/ic_launcher"
