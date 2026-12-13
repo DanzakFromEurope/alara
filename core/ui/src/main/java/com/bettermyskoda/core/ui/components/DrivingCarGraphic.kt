@@ -97,7 +97,7 @@ private val carArtCache = LruCache<String, LoadedCarArt>(6)
  * crop, the wheel detection or the stored fields change, so stale files are never paired with new
  * processing.
  */
-private const val CAR_ART_DIR = "car-art-v3"
+private const val CAR_ART_DIR = "car-art-v4"
 
 /**
  * Filename stem for [renderUrl]. Only the path is hashed, because tokens in the query string are
@@ -705,7 +705,8 @@ fun DrivingCarStage(
 
 /**
  * Crops excess transparent padding around a side-profile car render so sizing and
- * 2/3 framing are based on the actual car body rather than empty canvas margins.
+ * 2/3 framing are based on the actual car body rather than empty canvas margins, then
+ * fades the ground shadow back out at the edge the crop just made.
  */
 private fun cropTransparentPadding(bitmap: Bitmap): Bitmap {
     val w = bitmap.width
@@ -735,7 +736,68 @@ private fun cropTransparentPadding(bitmap: Bitmap): Bitmap {
     val bottom = (maxY + pad).coerceAtMost(h - 1)
     val cropW = (right - left + 1).coerceAtLeast(1)
     val cropH = (bottom - top + 1).coerceAtLeast(1)
-    return if (cropW == w && cropH == h) bitmap else Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
+    val cropped = if (cropW == w && cropH == h) {
+        bitmap
+    } else {
+        Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
+    }
+    return fadeShadowEdges(cropped)
+}
+
+/** Alpha at or below this is ground shadow rather than paint, glass or rubber. */
+private const val SHADOW_ALPHA = 64
+
+/**
+ * Fades the ground shadow out towards the left and right edges. The crop follows the car body, so it
+ * slices the shadow's thin tail mid-gradient and that cut reads as a straight line under the nose and
+ * tail — plainest on a short car like the Citigo, whose shadow reaches well past the body. The ramp
+ * covers three quarters of the gap to the body, so no part of the car itself is touched.
+ */
+private fun fadeShadowEdges(bitmap: Bitmap): Bitmap {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 8 || h < 2) return bitmap
+    val pixels = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+    fun gapToBody(direction: Int): Int {
+        var x = if (direction > 0) 0 else w - 1
+        var gap = 0
+        while (gap < w / 8) {
+            var strongest = 0
+            for (y in 0 until h) {
+                val alpha = (pixels[y * w + x] ushr 24) and 0xFF
+                if (alpha > strongest) strongest = alpha
+            }
+            // Nothing left to soften at a clean edge, and anything opaque is the car.
+            if (strongest == 0 || strongest > SHADOW_ALPHA) break
+            gap++
+            x += direction
+        }
+        return gap
+    }
+
+    val leftFade = gapToBody(1) * 3 / 4
+    val rightFade = gapToBody(-1) * 3 / 4
+    if (leftFade == 0 && rightFade == 0) return bitmap
+    for (y in 0 until h) {
+        val row = y * w
+        for (i in 0 until leftFade) {
+            pixels[row + i] = pixels[row + i].withAlphaScaled(i.toFloat() / leftFade)
+        }
+        for (i in 0 until rightFade) {
+            val at = row + w - 1 - i
+            pixels[at] = pixels[at].withAlphaScaled(i.toFloat() / rightFade)
+        }
+    }
+    return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { faded ->
+        faded.setPixels(pixels, 0, w, 0, 0, w, h)
+    }
+}
+
+private fun Int.withAlphaScaled(factor: Float): Int {
+    val alpha = (((this ushr 24) and 0xFF) * factor).toInt()
+    return (this and 0x00FFFFFF) or (alpha shl 24)
 }
 
 /**
