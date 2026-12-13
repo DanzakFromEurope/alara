@@ -299,12 +299,17 @@ fun DrivingCarStage(
         // Leaving covers more ground than arriving, so it needs its own (much higher) speed
         // to stay out of the way of whatever comes next.
         val driveOutMs = ((driveOutDistPx / (speedPxPerSec * 7f)) * 1000f).roundToInt().coerceIn(220, 420)
-        // Swipes run at one ground speed in both directions, so a car leaving and the next one
-        // arriving look alike: to the right only the nose has to clear the edge, to the left the
-        // whole body has to, which takes proportionally longer rather than going faster.
-        val toRightEdgeMs = driveOutMs
-        val swipeSpeedPxPerSec = driveInDistPx / (toRightEdgeMs / 1000f)
-        val toLeftEdgeMs = ((driveOutDistPx / swipeSpeedPxPerSec) * 1000f).roundToInt()
+        // Swipes use two ground speeds: the car rolls in over the short right-hand distance in
+        // 0.42 s and leaves 2.2x faster. That ratio is what makes the departure finish first in
+        // both directions, even though a car heading left has to clear 60% more ground than one
+        // arriving from the right: to the right only the nose has to clear the edge, to the left
+        // the whole body has to.
+        val arriveSpeedPxPerSec = driveInDistPx / 0.42f
+        val leaveSpeedPxPerSec = arriveSpeedPxPerSec * 2.2f
+        val arriveFromRightMs = 420
+        val arriveFromLeftMs = ((driveOutDistPx / arriveSpeedPxPerSec) * 1000f).roundToInt()
+        val leaveToRightMs = ((driveInDistPx / leaveSpeedPxPerSec) * 1000f).roundToInt()
+        val leaveToLeftMs = ((driveOutDistPx / leaveSpeedPxPerSec) * 1000f).roundToInt()
 
         // Entrance when the stage first appears. Waits for the art: otherwise the animation
         // plays behind the placeholder and the car pops into its resting spot at the end.
@@ -327,13 +332,13 @@ fun DrivingCarStage(
                 CarEntrance.RollIn -> {
                     // The row kept moving left, so this car comes in from the right the same way.
                     travelProgress.snapTo(1f)
-                    travelProgress.animateTo(0f, tween(toRightEdgeMs, easing = decelerateEasing))
+                    travelProgress.animateTo(0f, tween(arriveFromRightMs, easing = decelerateEasing))
                     latestOnEntrance()
                 }
                 CarEntrance.ReverseIn -> {
                     // The row moved right, so this car backs into frame from the left.
                     travelProgress.snapTo(-1f)
-                    travelProgress.animateTo(0f, tween(toLeftEdgeMs, easing = decelerateEasing))
+                    travelProgress.animateTo(0f, tween(arriveFromLeftMs, easing = decelerateEasing))
                     latestOnEntrance()
                 }
             }
@@ -385,7 +390,7 @@ fun DrivingCarStage(
                                     travelProgress.animateTo(
                                         targetValue = -1f,
                                         animationSpec = tween(
-                                            durationMillis = toLeftEdgeMs,
+                                            durationMillis = leaveToLeftMs,
                                             easing = accelerateEasing,
                                         ),
                                     )
@@ -398,7 +403,7 @@ fun DrivingCarStage(
                                     travelProgress.animateTo(
                                         targetValue = 1f,
                                         animationSpec = tween(
-                                            durationMillis = toRightEdgeMs,
+                                            durationMillis = leaveToRightMs,
                                             easing = accelerateEasing,
                                         ),
                                     )
