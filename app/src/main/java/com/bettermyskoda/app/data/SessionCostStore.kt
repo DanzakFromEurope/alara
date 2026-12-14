@@ -16,6 +16,8 @@ data class SessionCostEntry(
     val homeCurrencyCode: String,
     /** Multiplier converting 1 unit of [currencyCode] -> [homeCurrencyCode], frozen at save time. */
     val rateToHome: Double,
+    /** Optional owner-entered exact kWh or litres billed (overrides % × capacity estimate). */
+    val actualUnits: Double? = null,
     val note: String? = null,
 ) {
     val currency: AppCurrency get() = AppCurrency.fromCode(currencyCode)
@@ -40,6 +42,7 @@ object SessionCostStore {
                     currencyCode = obj.optString("currencyCode", AppCurrency.EUR.code),
                     homeCurrencyCode = obj.optString("homeCurrencyCode", AppCurrency.EUR.code),
                     rateToHome = obj.optDouble("rateToHome", 1.0),
+                    actualUnits = obj.optDouble("actualUnits").takeIf { !it.isNaN() && it > 0.0 },
                     note = obj.optString("note").takeIf { it.isNotBlank() },
                 )
             }
@@ -64,6 +67,7 @@ object SessionCostStore {
                     put("currencyCode", v.currencyCode)
                     put("homeCurrencyCode", v.homeCurrencyCode)
                     put("rateToHome", v.rateToHome)
+                    v.actualUnits?.let { put("actualUnits", it) }
                     v.note?.let { put("note", it) }
                 },
             )

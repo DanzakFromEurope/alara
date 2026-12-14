@@ -134,54 +134,97 @@ private fun List<VehicleSnapshot>.sumDeltas(delta: (VehicleSnapshot, VehicleSnap
  */
 fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 50): List<RefuelEvent> {
     val sorted = sortedBy { it.ts }
-    val events = mutableListOf<RefuelEvent>()
-    var lastEventMileage: Long? = null
+    if (sorted.size < 2) return emptyList()
+
+    // Accumulate consecutive upward steps (even small 15-min AC charging polls of +2..7%)
+    // at the same odometer into a single candidate session, then filter by total gain >= 8%.
+    data class Pending(
+        val startTs: Long,
+        var endTs: Long,
+        val fromPct: Double,
+        var toPct: Double,
+        val isElectric: Boolean,
+        var mileageKm: Long?,
+    )
+
+    val sessions = mutableListOf<Pending>()
+    var active: Pending? = null
+
+    fun flushActive() {
+        val p = active ?: return
+        if (p.toPct - p.fromPct >= 8.0) {
+            sessions += p
+        }
+        active = null
+    }
+
     for (i in 1 until sorted.size) {
         val prev = sorted[i - 1]
         val cur = sorted[i]
         val fuelJump = if (prev.fuelPercent != null && cur.fuelPercent != null) cur.fuelPercent - prev.fuelPercent else 0.0
         val socJump = if (prev.socPercent != null && cur.socPercent != null) cur.socPercent - prev.socPercent else 0.0
-        val (jump, fromPct, toPct, isElectric) = when {
-            socJump >= 8.0 && socJump >= fuelJump -> Quad(socJump, prev.socPercent!!, cur.socPercent!!, true)
-            fuelJump >= 8.0 -> Quad(fuelJump, prev.fuelPercent!!, cur.fuelPercent!!, false)
-            else -> continue
+
+        val step = when {
+            socJump >= 1.0 && socJump >= fuelJump -> Quad(socJump, prev.socPercent!!, cur.socPercent!!, true)
+            fuelJump >= 1.0 -> Quad(fuelJump, prev.fuelPercent!!, cur.fuelPercent!!, false)
+            else -> null
         }
 
-        val last = events.lastOrNull()
-        val sameOdometer = last != null &&
-            last.isElectric == isElectric &&
-            cur.mileageKm != null &&
-            last.mileageKm != null &&
-            kotlin.math.abs(cur.mileageKm - last.mileageKm) <= 1L &&
-            (cur.ts - last.ts) <= 12L * 60 * 60 * 1000
+        val curActive = active
+        val sameOdoAsActive = curActive != null &&
+            (cur.mileageKm == null || curActive.mileageKm == null || kotlin.math.abs(cur.mileageKm - curActive.mileageKm!!) <= 1L) &&
+            (cur.ts - curActive.endTs) <= 12L * 60 * 60 * 1000
 
-        if (sameOdometer && last != null) {
-            // Merge consecutive polls of the same charging / refueling session into one entry.
-            events[events.lastIndex] = last.copy(
-                ts = cur.ts,
-                toPercent = toPct,
-                deltaPercent = (toPct - last.fromPercent).coerceAtLeast(last.deltaPercent),
-                mileageKm = cur.mileageKm,
-            )
-            continue
+        if (step != null) {
+            val (_, fromPct, toPct, isElectric) = step
+            if (curActive != null && curActive.isElectric == isElectric && sameOdoAsActive) {
+                curActive.endTs = cur.ts
+                curActive.toPct = maxOf(curActive.toPct, toPct)
+                if (cur.mileageKm != null) curActive.mileageKm = cur.mileageKm
+            } else {
+                flushActive()
+                active = Pending(
+                    startTs = prev.ts,
+                    endTs = cur.ts,
+                    fromPct = fromPct,
+                    toPct = toPct,
+                    isElectric = isElectric,
+                    mileageKm = cur.mileageKm ?: prev.mileageKm,
+                )
+            }
+        } else {
+            // If the car stayed parked at the same odometer with unchanged level (e.g. a flat poll
+            // during charging), keep the session open; flush if it drove away or level dropped.
+            val levelDropped = curActive != null && (
+                (curActive.isElectric && cur.socPercent != null && cur.socPercent < curActive.toPct - 2.0) ||
+                    (!curActive.isElectric && cur.fuelPercent != null && cur.fuelPercent < curActive.toPct - 2.0)
+                )
+            if (!sameOdoAsActive || levelDropped) {
+                flushActive()
+            }
         }
+    }
+    flushActive()
 
-        val kmSince = if (cur.mileageKm != null && lastEventMileage != null) {
-            (cur.mileageKm - lastEventMileage).takeIf { it > 0 }
+    val events = mutableListOf<RefuelEvent>()
+    var lastEventMileage: Long? = null
+    for (s in sessions) {
+        val kmSince = if (s.mileageKm != null && lastEventMileage != null) {
+            (s.mileageKm!! - lastEventMileage).takeIf { it > 0 }
         } else {
             null
         }
         events += RefuelEvent(
-            ts = cur.ts,
-            deltaPercent = jump,
-            toPercent = toPct,
-            isElectric = isElectric,
-            mileageKm = cur.mileageKm,
+            ts = s.endTs,
+            deltaPercent = (s.toPct - s.fromPct).coerceAtLeast(0.0),
+            toPercent = s.toPct,
+            isElectric = s.isElectric,
+            mileageKm = s.mileageKm,
             kmSincePrevious = kmSince,
-            startTs = prev.ts,
-            fromPercent = fromPct,
+            startTs = s.startTs,
+            fromPercent = s.fromPct,
         )
-        if (cur.mileageKm != null) lastEventMileage = cur.mileageKm
+        if (s.mileageKm != null) lastEventMileage = s.mileageKm
     }
     return events.asReversed().take(maxEvents)
 }

@@ -935,8 +935,13 @@ private fun RefuelCostCard(
 
         val unitLabel = if (ev.isElectric) "kWh" else "l"
         val estimatedUnits = capacity?.value?.let { it * (ev.deltaPercent / 100.0) }
+        var unitsText by remember(ev.sessionKey) {
+            val initial = existing?.actualUnits ?: estimatedUnits
+            mutableStateOf(initial?.let { String.format(Locale.ROOT, "%.1f", it) } ?: "")
+        }
+        val effectiveUnits = unitsText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: estimatedUnits
         val parsedPrice = priceText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
-        val totalLocal = if (estimatedUnits != null && parsedPrice != null) estimatedUnits * parsedPrice else null
+        val totalLocal = if (effectiveUnits != null && parsedPrice != null) effectiveUnits * parsedPrice else null
         val totalHome = totalLocal?.let { it * liveRate }
 
         ModalBottomSheet(
@@ -992,6 +997,13 @@ private fun RefuelCostCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    OutlinedTextField(
+                        value = unitsText,
+                        onValueChange = { unitsText = it },
+                        label = { Text("Actual $unitLabel") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.9f),
+                    )
                     OutlinedTextField(
                         value = priceText,
                         onValueChange = { priceText = it },
@@ -1051,6 +1063,7 @@ private fun RefuelCostCard(
                                             currencyCode = pickedCurrency.code,
                                             homeCurrencyCode = homeCurrency.code,
                                             rateToHome = rate,
+                                            actualUnits = unitsText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 },
                                         ),
                                     )
                                     selectedEvent = null
@@ -1111,7 +1124,7 @@ private fun RefuelEventRow(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val estUnits = capacity?.value?.let { it * (ev.deltaPercent / 100.0) }
+    val estUnits = costEntry?.actualUnits ?: capacity?.value?.let { it * (ev.deltaPercent / 100.0) }
     val costText = when {
         costEntry != null && estUnits != null -> {
             val localTotal = estUnits * costEntry.pricePerUnit

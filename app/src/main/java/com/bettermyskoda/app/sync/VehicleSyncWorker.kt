@@ -1,12 +1,18 @@
 package com.bettermyskoda.app.sync
 
 import android.content.Context
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.bettermyskoda.app.BetterMyskodaApplication
 import com.bettermyskoda.app.widget.VehicleWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import java.util.concurrent.TimeUnit
 
 /**
  * Background refresh of the vehicles. The repository is quota-aware per API key (one
@@ -30,6 +36,8 @@ class VehicleSyncWorker(
             val accounts = repository.accounts.first()
             val cache = repository.vehicleCache.first()
             val vinsToCheck = if (vin != null) listOf(vin) else cache.keys.toList()
+            val alertSettings = SmartAlertManager.loadSettings(applicationContext)
+            var needsFastPoll = false
             vinsToCheck.forEach { v ->
                 val state = cache[v]?.state ?: return@forEach
                 val label = accounts.find { v in it.vehicleVins }?.label?.takeIf { it.isNotBlank() }
@@ -37,6 +45,27 @@ class VehicleSyncWorker(
                     ?: v
                 val history = repository.historyFor(v).first()
                 SmartAlertManager.evaluate(applicationContext, state, label, history)
+
+                val isCharging = state.charging?.state?.equals("CHARGING", ignoreCase = true) == true
+                val isUnlockedParked = alertSettings.unlockedEnabled &&
+                    state.status?.overall?.get("locked")?.equals("NO", ignoreCase = true) == true &&
+                    state.parkingPosition?.state != "IN_MOTION"
+                if (isCharging || isUnlockedParked) {
+                    needsFastPoll = true
+                }
+            }
+            if (needsFastPoll) {
+                val fastReq = OneTimeWorkRequestBuilder<VehicleSyncWorker>()
+                    .setInitialDelay(FAST_POLL_MINUTES, TimeUnit.MINUTES)
+                    .setConstraints(
+                        Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
+                    )
+                    .build()
+                WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                    FAST_POLL_WORK_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    fastReq,
+                )
             }
             VehicleWidgetProvider.requestUpdate(applicationContext)
             Result.success()
@@ -52,5 +81,7 @@ class VehicleSyncWorker(
         const val KEY_VIN = "vin"
 
         private const val MAX_RETRIES = 3
+        private const val FAST_POLL_MINUTES = 5L
+        private const val FAST_POLL_WORK_NAME = "vehicle_fast_poll"
     }
 }
