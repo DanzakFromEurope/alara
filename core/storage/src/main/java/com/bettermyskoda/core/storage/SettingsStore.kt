@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.bettermyskoda.core.common.AppDispatchers
+import com.bettermyskoda.core.model.AppCurrency
 import com.bettermyskoda.core.model.DistanceUnit
 import com.bettermyskoda.core.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -94,6 +95,15 @@ class SettingsStore(
         context.dataStore.edit { prefs -> prefs[DISTANCE_UNIT_KEY] = unit.name }
     }
 
+    /** Home display currency; defaults to EUR. */
+    val homeCurrency: Flow<AppCurrency> = prefsFlow
+        .map { prefs -> AppCurrency.fromCode(prefs[HOME_CURRENCY_KEY]) }
+        .flowOn(dispatchers.io)
+
+    suspend fun setHomeCurrency(currency: AppCurrency) = withContext(dispatchers.io) {
+        context.dataStore.edit { prefs -> prefs[HOME_CURRENCY_KEY] = currency.code }
+    }
+
     companion object {
         const val DEFAULT_API_BASE_URL = "https://public.api.connect.skoda-auto.cz/"
         private val API_BASE_URL_KEY = stringPreferencesKey("api_base_url")
@@ -101,6 +111,7 @@ class SettingsStore(
         private val WIDGET_VEHICLE_VIN_KEY = stringPreferencesKey("widget_vehicle_vin")
         private val THEME_MODE_KEY = stringPreferencesKey("theme_mode")
         private val DISTANCE_UNIT_KEY = stringPreferencesKey("distance_unit")
+        private val HOME_CURRENCY_KEY = stringPreferencesKey("home_currency")
         private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
     }
 }

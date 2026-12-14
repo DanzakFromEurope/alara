@@ -86,19 +86,25 @@ fun StatStrip(
                             .background(scheme.outlineVariant.copy(alpha = 0.7f)),
                     )
                 }
-                Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+                val hPad = if (stats.size >= 3) 10.dp else 16.dp
+                val valueStyle = if (stats.size >= 3) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall
+                Column(Modifier.weight(1f).padding(horizontal = hPad)) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             stat.value,
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = valueStyle,
                             maxLines = 1,
+                            softWrap = false,
                         )
                         stat.unit?.let {
                             Text(
                                 it,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = scheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 2.dp, bottom = 3.dp),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 2.dp, bottom = 2.dp),
                             )
                         }
                     }

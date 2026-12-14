@@ -23,9 +23,11 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bettermyskoda.app.navigation.BetterMyskodaApp
 import com.bettermyskoda.app.widget.VehicleWidgetProvider
+import com.bettermyskoda.core.model.AppCurrency
 import com.bettermyskoda.core.model.DistanceUnit
 import com.bettermyskoda.core.model.ThemeMode
 import com.bettermyskoda.core.ui.theme.BetterMyskodaTheme
+import com.bettermyskoda.core.ui.theme.LocalAppCurrency
 import com.bettermyskoda.core.ui.theme.LocalDistanceUnit
 
 class MainActivity : ComponentActivity() {
@@ -43,6 +45,8 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = container.initialThemeMode)
             val distanceUnit by container.vehicleRepository.distanceUnit
                 .collectAsStateWithLifecycle(initialValue = DistanceUnit.Metric)
+            val homeCurrency by container.vehicleRepository.homeCurrency
+                .collectAsStateWithLifecycle(initialValue = AppCurrency.EUR)
             val darkTheme = when (themeMode) {
                 ThemeMode.System -> isSystemInDarkTheme()
                 ThemeMode.Light -> false
@@ -66,7 +70,10 @@ class MainActivity : ComponentActivity() {
                         .statusBarsPadding(),
                     color = background,
                 ) {
-                    CompositionLocalProvider(LocalDistanceUnit provides distanceUnit) {
+                    CompositionLocalProvider(
+                        LocalDistanceUnit provides distanceUnit,
+                        LocalAppCurrency provides homeCurrency,
+                    ) {
                         BetterMyskodaApp(container, startVin = requestedVin)
                     }
                 }

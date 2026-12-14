@@ -13,7 +13,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.bettermyskoda.app.MainActivity
 import com.bettermyskoda.app.R
+import com.bettermyskoda.app.data.SessionCostStore
+import com.bettermyskoda.core.model.VehicleSnapshot
 import com.bettermyskoda.core.model.VehicleState
+import com.bettermyskoda.core.model.refuelEvents
 import kotlin.math.roundToInt
 
 data class SmartAlertSettings(
@@ -53,7 +56,12 @@ object SmartAlertManager {
         com.bettermyskoda.app.BetterMyskodaApplication.scheduleBackgroundSync(context)
     }
 
-    fun evaluate(context: Context, vehicle: VehicleState, label: String) {
+    fun evaluate(
+        context: Context,
+        vehicle: VehicleState,
+        label: String,
+        history: List<VehicleSnapshot> = emptyList(),
+    ) {
         val settings = loadSettings(context)
         if (!settings.unlockedEnabled && !settings.energyEnabled) return
         if (!hasNotificationPermission(context)) return
@@ -110,6 +118,24 @@ object SmartAlertManager {
                 )
             }
             if (chargingState != null) editor.putString(lastChargingKey, chargingState)
+
+            // Unreviewed recent charging / refuel session reminder (within 24h, not yet in SessionCostStore)
+            val latestSession = history.refuelEvents(maxEvents = 3).firstOrNull()
+            if (latestSession != null && (now - latestSession.ts) <= 24L * 60 * 60 * 1000) {
+                val reviewed = SessionCostStore.loadForVin(context, vin).containsKey(latestSession.sessionKey)
+                val notifiedKey = "session_review_notified_$vin"
+                val alreadyNotifiedKey = statePrefs.getString(notifiedKey, null)
+                if (!reviewed && alreadyNotifiedKey != latestSession.sessionKey) {
+                    val kind = if (latestSession.isElectric) "Charging" else "Refuel"
+                    postNotification(
+                        context = context,
+                        id = (vin.hashCode() and 0x0FFF) + 4000,
+                        title = "$label · $kind detected (+${latestSession.deltaPercent.roundToInt()}%)",
+                        body = "${latestSession.fromPercent.roundToInt()}% → ${latestSession.toPercent.roundToInt()}% — tap to review cost & currency in Metrics.",
+                    )
+                    editor.putString(notifiedKey, latestSession.sessionKey)
+                }
+            }
 
             // Low energy (< 15%)
             val engine = vehicle.fuelStatus?.primaryEngine ?: vehicle.fuelStatus?.secondaryEngine

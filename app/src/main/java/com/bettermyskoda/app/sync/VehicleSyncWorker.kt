@@ -35,7 +35,8 @@ class VehicleSyncWorker(
                 val label = accounts.find { v in it.vehicleVins }?.label?.takeIf { it.isNotBlank() }
                     ?: state.name
                     ?: v
-                SmartAlertManager.evaluate(applicationContext, state, label)
+                val history = repository.historyFor(v).first()
+                SmartAlertManager.evaluate(applicationContext, state, label, history)
             }
             VehicleWidgetProvider.requestUpdate(applicationContext)
             Result.success()

@@ -26,7 +26,7 @@ data class VehicleSnapshot(
 
 data class DailyDistance(val day: LocalDate, val km: Double)
 
-/** Detected refuel or EV recharge between two local snapshots. */
+/** Detected refuel or EV recharge session (consecutive increases at the same odometer are merged). */
 data class RefuelEvent(
     val ts: Long,
     val deltaPercent: Double,
@@ -34,7 +34,13 @@ data class RefuelEvent(
     val isElectric: Boolean,
     val mileageKm: Long?,
     val kmSincePrevious: Long?,
-)
+    val startTs: Long = ts,
+    val fromPercent: Double = (toPercent - deltaPercent).coerceAtLeast(0.0),
+) {
+    /** Stable key used to attach per-session price & currency overrides. */
+    val sessionKey: String
+        get() = "${startTs}_${if (isElectric) "ev" else "fuel"}"
+}
 
 /** Local trip inferred from two snapshots at distinct parking positions. */
 data class LocalTrip(
@@ -126,7 +132,7 @@ private fun List<VehicleSnapshot>.sumDeltas(delta: (VehicleSnapshot, VehicleSnap
  * Detects refuel / EV recharge sessions from upward jumps (>= 8%) in fuel or battery level
  * between consecutive local snapshots. Returned newest-first.
  */
-fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 10): List<RefuelEvent> {
+fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 50): List<RefuelEvent> {
     val sorted = sortedBy { it.ts }
     val events = mutableListOf<RefuelEvent>()
     var lastEventMileage: Long? = null
@@ -135,11 +141,31 @@ fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 10): List<RefuelEvent> {
         val cur = sorted[i]
         val fuelJump = if (prev.fuelPercent != null && cur.fuelPercent != null) cur.fuelPercent - prev.fuelPercent else 0.0
         val socJump = if (prev.socPercent != null && cur.socPercent != null) cur.socPercent - prev.socPercent else 0.0
-        val (jump, toPct, isElectric) = when {
-            socJump >= 8.0 && socJump >= fuelJump -> Triple(socJump, cur.socPercent!!, true)
-            fuelJump >= 8.0 -> Triple(fuelJump, cur.fuelPercent!!, false)
+        val (jump, fromPct, toPct, isElectric) = when {
+            socJump >= 8.0 && socJump >= fuelJump -> Quad(socJump, prev.socPercent!!, cur.socPercent!!, true)
+            fuelJump >= 8.0 -> Quad(fuelJump, prev.fuelPercent!!, cur.fuelPercent!!, false)
             else -> continue
         }
+
+        val last = events.lastOrNull()
+        val sameOdometer = last != null &&
+            last.isElectric == isElectric &&
+            cur.mileageKm != null &&
+            last.mileageKm != null &&
+            kotlin.math.abs(cur.mileageKm - last.mileageKm) <= 1L &&
+            (cur.ts - last.ts) <= 12L * 60 * 60 * 1000
+
+        if (sameOdometer && last != null) {
+            // Merge consecutive polls of the same charging / refueling session into one entry.
+            events[events.lastIndex] = last.copy(
+                ts = cur.ts,
+                toPercent = toPct,
+                deltaPercent = (toPct - last.fromPercent).coerceAtLeast(last.deltaPercent),
+                mileageKm = cur.mileageKm,
+            )
+            continue
+        }
+
         val kmSince = if (cur.mileageKm != null && lastEventMileage != null) {
             (cur.mileageKm - lastEventMileage).takeIf { it > 0 }
         } else {
@@ -152,11 +178,15 @@ fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 10): List<RefuelEvent> {
             isElectric = isElectric,
             mileageKm = cur.mileageKm,
             kmSincePrevious = kmSince,
+            startTs = prev.ts,
+            fromPercent = fromPct,
         )
         if (cur.mileageKm != null) lastEventMileage = cur.mileageKm
     }
     return events.asReversed().take(maxEvents)
 }
+
+private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
 /**
  * Derives recent local trips / parking transitions whenever consecutive snapshots with GPS

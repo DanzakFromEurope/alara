@@ -8,6 +8,7 @@ import com.bettermyskoda.core.model.CachedVehicle
 import com.bettermyskoda.core.model.CommandOutcome
 import com.bettermyskoda.core.model.ProblemTypes
 import com.bettermyskoda.core.model.RateLimitInfo
+import com.bettermyskoda.core.model.AppCurrency
 import com.bettermyskoda.core.model.DistanceUnit
 import com.bettermyskoda.core.model.ThemeMode
 import com.bettermyskoda.core.model.VehicleCommand
@@ -120,6 +121,13 @@ class VehicleRepository(
 
     suspend fun setDistanceUnit(unit: DistanceUnit) = withContext(dispatchers.io) {
         settingsStore.setDistanceUnit(unit)
+    }
+
+    /** Home display currency. */
+    val homeCurrency: Flow<AppCurrency> = settingsStore.homeCurrency
+
+    suspend fun setHomeCurrency(currency: AppCurrency) = withContext(dispatchers.io) {
+        settingsStore.setHomeCurrency(currency)
     }
 
     /**

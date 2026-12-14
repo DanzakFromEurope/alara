@@ -40,7 +40,11 @@ import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -62,6 +66,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bettermyskoda.app.BuildConfig
 import com.bettermyskoda.core.data.VehicleRepository
+import com.bettermyskoda.core.model.AppCurrency
 import com.bettermyskoda.core.model.DistanceUnit
 import com.bettermyskoda.core.model.ThemeMode
 import com.bettermyskoda.core.storage.SettingsStore
@@ -173,6 +178,8 @@ fun SettingsScreen(
                     UnitsCard(
                         unit = viewModel.distanceUnit,
                         onSelect = viewModel::applyDistanceUnit,
+                        currency = viewModel.homeCurrency,
+                        onSelectCurrency = viewModel::applyHomeCurrency,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
@@ -270,9 +277,12 @@ private val ThemeMode.label: String
 private fun UnitsCard(
     unit: DistanceUnit,
     onSelect: (DistanceUnit) -> Unit,
+    currency: AppCurrency,
+    onSelectCurrency: (AppCurrency) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    var currencyExpanded by androidx.compose.runtime.remember { mutableStateOf(false) }
     Card(
         modifier = modifier,
         shape = MaterialTheme.shapes.large,
@@ -288,7 +298,7 @@ private fun UnitsCard(
                     tint = scheme.primary,
                 )
                 Spacer(Modifier.width(10.dp))
-                Text("Units", style = MaterialTheme.typography.titleLarge)
+                Text("Units & currency", style = MaterialTheme.typography.titleLarge)
             }
             Spacer(Modifier.height(12.dp))
             Hairline()
@@ -311,7 +321,7 @@ private fun UnitsCard(
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             CardNote(
                 if (unit == DistanceUnit.Metric) {
                     "Distances and speeds in km and km/h."
@@ -319,6 +329,46 @@ private fun UnitsCard(
                     "Distances and speeds in miles and mph (UK)."
                 },
             )
+            Spacer(Modifier.height(14.dp))
+            Hairline()
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Home currency", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Travel charges convert via ECB rates",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                androidx.compose.foundation.layout.Box {
+                    OutlinedButton(
+                        onClick = { currencyExpanded = true },
+                        contentPadding = PaddingValues(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    ) {
+                        Text("${currency.code} (${currency.symbol})")
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                    }
+                    DropdownMenu(
+                        expanded = currencyExpanded,
+                        onDismissRequest = { currencyExpanded = false },
+                    ) {
+                        AppCurrency.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text("${option.code} · ${option.displayName} (${option.symbol})") },
+                                onClick = {
+                                    currencyExpanded = false
+                                    onSelectCurrency(option)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -336,6 +386,9 @@ class SettingsViewModel(
     var distanceUnit by mutableStateOf(DistanceUnit.Metric)
         private set
 
+    var homeCurrency by mutableStateOf(AppCurrency.EUR)
+        private set
+
     init {
         viewModelScope.launch {
             repository.apiBaseUrl.collectLatest { apiBaseUrl = it }
@@ -345,6 +398,9 @@ class SettingsViewModel(
         }
         viewModelScope.launch {
             repository.distanceUnit.collectLatest { distanceUnit = it }
+        }
+        viewModelScope.launch {
+            repository.homeCurrency.collectLatest { homeCurrency = it }
         }
     }
 
@@ -358,6 +414,10 @@ class SettingsViewModel(
 
     fun applyDistanceUnit(unit: DistanceUnit) {
         viewModelScope.launch { repository.setDistanceUnit(unit) }
+    }
+
+    fun applyHomeCurrency(currency: AppCurrency) {
+        viewModelScope.launch { repository.setHomeCurrency(currency) }
     }
 }
 

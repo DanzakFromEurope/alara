@@ -89,8 +89,28 @@ import com.bettermyskoda.core.ui.components.CardNote
 import com.bettermyskoda.core.ui.components.Footnote
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.HeroPanel
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.bettermyskoda.app.data.ExchangeRateService
+import com.bettermyskoda.app.data.SessionCostEntry
+import com.bettermyskoda.app.data.SessionCostStore
+import com.bettermyskoda.core.model.AppCurrency
 import com.bettermyskoda.core.model.DistanceUnit
+import com.bettermyskoda.core.model.VehicleCapacity
 import com.bettermyskoda.core.ui.components.MicroLabel
+import com.bettermyskoda.core.ui.theme.LocalAppCurrency
 import com.bettermyskoda.core.ui.theme.LocalDistanceUnit
 import com.bettermyskoda.core.ui.components.ScreenTitle
 import com.bettermyskoda.core.ui.components.ScrollToTopButton
@@ -274,6 +294,7 @@ fun MetricsScreen(
                 }
                 item(key = "refuels-$vin") {
                     RefuelCostCard(
+                        vin = vin,
                         history = history,
                         spec = spec,
                         vehicle = cached?.state,
@@ -688,8 +709,10 @@ private fun DrivingHeatmapCard(
 }
 
 /** Automatic refuel / recharge session log & local cost/100 km estimate. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RefuelCostCard(
+    vin: String,
     history: List<VehicleSnapshot>,
     spec: VehicleSpec,
     vehicle: VehicleState?,
@@ -697,8 +720,16 @@ private fun RefuelCostCard(
     onSavePrice: (Double) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
+    val distUnit = LocalDistanceUnit.current
+    val homeCurrency = LocalAppCurrency.current
     var showPriceDialog by remember { mutableStateOf(false) }
+    var selectedEvent by remember { mutableStateOf<RefuelEvent?>(null) }
+    var showAllSessions by remember { mutableStateOf(false) }
+    var sessionCosts by remember(vin) { mutableStateOf(SessionCostStore.loadForVin(context, vin)) }
+
     val model = vehicle?.name
     val modelHint = remember(model, accountLabel) {
         listOfNotNull(model, accountLabel.takeIf { it.isNotBlank() }).joinToString(" ")
@@ -708,21 +739,20 @@ private fun RefuelCostCard(
     val capacity = remember(modelHint, burnsFuel, spec.tankCapacityLitres, spec.trim, spec.engine) {
         resolveCapacity(modelHint, spec.tankCapacityLitres, burnsFuel, trim = spec.trim, engine = spec.engine)
     }
-    val events = remember(history) { history.refuelEvents(maxEvents = 6) }
+    val events = remember(history) { history.refuelEvents(maxEvents = 50) }
     val consumption = remember(history, capacity) {
         capacity?.let { history.estimatedConsumptionPer100Km(it) }
     }
-    // A figure the owner never entered comes from the built-in table for the model.
     val nominalHint = if (spec.tankCapacityLitres == null) {
         capacity?.let { "the nominal ${it.label} for $displayModel" }
     } else null
     val missingSetupNote = when {
         capacity == null ->
-            "Add the tank or battery capacity under Car → Info (i) to unlock automatic cost/100 km estimates."
+            "Add the tank or battery capacity under Car → Info (i) to unlock automatic cost estimates."
         spec.energyPricePerUnit == null && nominalHint != null ->
-            "Estimating with $nominalHint — tap Set price to unlock cost / 100 km."
+            "Estimating with $nominalHint — tap Set price to unlock cost / ${distUnit.perHundredLabel}."
         spec.energyPricePerUnit == null ->
-            "Tap Set price to unlock automatic cost / 100 km estimates."
+            "Tap Set price to unlock automatic cost / ${distUnit.perHundredLabel} estimates."
         nominalHint != null ->
             "Estimating with $nominalHint — change it under Car → Info (i)."
         else -> null
@@ -753,7 +783,11 @@ private fun RefuelCostCard(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 ) {
                     Text(
-                        if (spec.energyPricePerUnit == null) "Set price" else "${String.format(Locale.ROOT, "%.2f", spec.energyPricePerUnit)}/${if (burnsFuel) "l" else "kWh"}",
+                        if (spec.energyPricePerUnit == null) {
+                            "Set price"
+                        } else {
+                            "${homeCurrency.format(spec.energyPricePerUnit!!, decimals = 2)}/${if (burnsFuel) "l" else "kWh"}"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
@@ -763,12 +797,15 @@ private fun RefuelCostCard(
             Spacer(Modifier.height(10.dp))
 
             if (consumption != null) {
-                val distUnit = LocalDistanceUnit.current
-                val per100 = if (capacity?.unit == CapacityUnit.KWh) "kWh/${distUnit.perHundredLabel}" else "l/${distUnit.perHundredLabel}"
+                val unitShort = if (capacity?.unit == CapacityUnit.KWh) "kWh" else "l"
                 val stats = buildList {
-                    add(Stat("Consumption", String.format(Locale.ROOT, "%.1f", distUnit.convertPer100(consumption)), per100))
-                    costPer100?.let { add(Stat("Cost / ${distUnit.perHundredLabel}", String.format(Locale.ROOT, "%.0f", distUnit.convertPer100(it)), null)) }
-                    monthlySpend?.let { add(Stat("30d spend", String.format(Locale.ROOT, "%.0f", it), null)) }
+                    add(Stat("$unitShort / ${distUnit.perHundredLabel}", String.format(Locale.ROOT, "%.1f", distUnit.convertPer100(consumption)), null))
+                    costPer100?.let {
+                        add(Stat("Cost / ${distUnit.perHundredLabel}", homeCurrency.format(distUnit.convertPer100(it), 0), null))
+                    }
+                    monthlySpend?.let {
+                        add(Stat("30d spend", homeCurrency.format(it, 0), null))
+                    }
                 }
                 StatStrip(stats, bordered = false)
                 Spacer(Modifier.height(10.dp))
@@ -782,33 +819,245 @@ private fun RefuelCostCard(
             if (events.isEmpty()) {
                 CardNote("No refuel or charge sessions detected yet. Upward jumps of ≥ 8% are logged automatically.")
             } else {
+                val visibleEvents = events.take(4)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    events.forEach { ev ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                    visibleEvents.forEach { ev ->
+                        RefuelEventRow(
+                            ev = ev,
+                            capacity = capacity,
+                            costEntry = sessionCosts[ev.sessionKey],
+                            defaultPrice = spec.energyPricePerUnit,
+                            homeCurrency = homeCurrency,
+                            distUnit = distUnit,
+                            onClick = { selectedEvent = ev },
+                        )
+                    }
+                }
+                if (events.size > 4) {
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(
+                        onClick = { showAllSessions = true },
+                        modifier = Modifier.align(Alignment.End),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text("View all (${events.size})")
+                        Icon(Icons.Default.ChevronRight, null, Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    // Full-screen list when user taps "View all"
+    if (showAllSessions) {
+        Dialog(
+            onDismissRequest = { showAllSessions = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Scaffold(
+                topBar = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("All charges & refuels", style = MaterialTheme.typography.titleLarge)
+                            MicroLabel("${events.size} sessions · tap any to inspect or edit cost")
+                        }
+                        IconButton(onClick = { showAllSessions = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close")
+                        }
+                    }
+                },
+            ) { innerPad ->
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPad),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(events.size) { idx ->
+                        val ev = events[idx]
+                        Card(
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = if (ev.isElectric) {
-                                        "Charged +${ev.deltaPercent.roundToInt()}% → ${ev.toPercent.roundToInt()}%"
-                                    } else {
-                                        "Refuelled +${ev.deltaPercent.roundToInt()}% → ${ev.toPercent.roundToInt()}%"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
+                            Box(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                RefuelEventRow(
+                                    ev = ev,
+                                    capacity = capacity,
+                                    costEntry = sessionCosts[ev.sessionKey],
+                                    defaultPrice = spec.energyPricePerUnit,
+                                    homeCurrency = homeCurrency,
+                                    distUnit = distUnit,
+                                    onClick = { selectedEvent = ev },
                                 )
-                                val sub = buildList {
-                                    add(formatEpochMs(ev.ts, "d MMM, HH:mm"))
-                                    ev.kmSincePrevious?.let { add("$it km since last") }
-                                }.joinToString(" · ")
-                                Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                            }
-                            ev.mileageKm?.let {
-                                MicroLabel("$it km")
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // Clickable session detail & travel currency cost sheet
+    selectedEvent?.let { ev ->
+        val existing = sessionCosts[ev.sessionKey]
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var pickedCurrency by remember(ev.sessionKey) {
+            mutableStateOf(existing?.currency ?: homeCurrency)
+        }
+        var priceText by remember(ev.sessionKey) {
+            val initial = existing?.pricePerUnit ?: spec.energyPricePerUnit
+            mutableStateOf(initial?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "")
+        }
+        var currencyMenuExpanded by remember { mutableStateOf(false) }
+        var liveRate by remember(ev.sessionKey, pickedCurrency, homeCurrency) {
+            mutableStateOf(
+                if (existing != null && existing.currency == pickedCurrency && existing.homeCurrency == homeCurrency) {
+                    existing.rateToHome
+                } else {
+                    ExchangeRateService.getCachedRate(context, pickedCurrency, homeCurrency)
+                },
+            )
+        }
+        LaunchedEffect(pickedCurrency, homeCurrency) {
+            if (pickedCurrency != homeCurrency && (existing == null || existing.currency != pickedCurrency)) {
+                liveRate = ExchangeRateService.getRate(context, pickedCurrency, homeCurrency)
+            } else if (pickedCurrency == homeCurrency) {
+                liveRate = 1.0
+            }
+        }
+
+        val unitLabel = if (ev.isElectric) "kWh" else "l"
+        val estimatedUnits = capacity?.value?.let { it * (ev.deltaPercent / 100.0) }
+        val parsedPrice = priceText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+        val totalLocal = if (estimatedUnits != null && parsedPrice != null) estimatedUnits * parsedPrice else null
+        val totalHome = totalLocal?.let { it * liveRate }
+
+        ModalBottomSheet(
+            onDismissRequest = { selectedEvent = null },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    if (ev.isElectric) "Charging session" else "Refuel session",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                val timeRange = if (ev.startTs != ev.ts) {
+                    "${formatEpochMs(ev.startTs, "d MMM, HH:mm")} – ${formatEpochMs(ev.ts, "HH:mm")}"
+                } else {
+                    formatEpochMs(ev.ts, "d MMM yyyy, HH:mm")
+                }
+                MicroLabel(timeRange)
+                Hairline()
+
+                val summaryStats = buildList {
+                    add(Stat("Added", "+${ev.deltaPercent.roundToInt()}", "%"))
+                    add(Stat("Level", "${ev.fromPercent.roundToInt()}→${ev.toPercent.roundToInt()}", "%"))
+                    estimatedUnits?.let {
+                        add(Stat("Est. $unitLabel", String.format(Locale.ROOT, "%.1f", it), unitLabel))
+                    }
+                }
+                StatStrip(summaryStats, bordered = false)
+
+                ev.mileageKm?.let { odo ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Odometer", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                        Text(distUnit.formatDistance(odo), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    }
+                }
+                ev.kmSincePrevious?.let { since ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Since previous", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                        Text(distUnit.formatDistance(since), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    }
+                }
+
+                Hairline()
+                MicroLabel("Session cost (saves exchange rate at charge time)")
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = priceText,
+                        onValueChange = { priceText = it },
+                        label = { Text("Price / 1 $unitLabel") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box {
+                        OutlinedButton(onClick = { currencyMenuExpanded = true }) {
+                            Text(pickedCurrency.code)
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = currencyMenuExpanded,
+                            onDismissRequest = { currencyMenuExpanded = false },
+                        ) {
+                            AppCurrency.entries.forEach { c ->
+                                DropdownMenuItem(
+                                    text = { Text("${c.code} · ${c.symbol}") },
+                                    onClick = {
+                                        currencyMenuExpanded = false
+                                        pickedCurrency = c
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (totalLocal != null) {
+                    val costLine = if (pickedCurrency == homeCurrency) {
+                        "Estimated total: ${homeCurrency.format(totalLocal, 2)}"
+                    } else {
+                        "Estimated total: ${pickedCurrency.format(totalLocal, 2)} ≈ ${homeCurrency.format(totalHome ?: totalLocal, 2)} (1 ${pickedCurrency.code} = ${String.format(Locale.ROOT, "%.2f", liveRate)} ${homeCurrency.code})"
+                    }
+                    Text(costLine, style = MaterialTheme.typography.bodySmall, color = scheme.primary)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = { selectedEvent = null }) { Text("Close") }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        enabled = parsedPrice != null,
+                        onClick = {
+                            parsedPrice?.let { price ->
+                                scope.launch {
+                                    val rate = if (pickedCurrency == homeCurrency) 1.0 else ExchangeRateService.getRate(context, pickedCurrency, homeCurrency)
+                                    sessionCosts = SessionCostStore.saveEntry(
+                                        context = context,
+                                        vin = vin,
+                                        entry = SessionCostEntry(
+                                            sessionKey = ev.sessionKey,
+                                            pricePerUnit = price,
+                                            currencyCode = pickedCurrency.code,
+                                            homeCurrencyCode = homeCurrency.code,
+                                            rateToHome = rate,
+                                        ),
+                                    )
+                                    selectedEvent = null
+                                }
+                            }
+                        },
+                    ) { Text("Save cost") }
                 }
             }
         }
@@ -847,6 +1096,68 @@ private fun RefuelCostCard(
             dismissButton = {
                 TextButton(onClick = { showPriceDialog = false }) { Text("Cancel") }
             },
+        )
+    }
+}
+
+@Composable
+private fun RefuelEventRow(
+    ev: RefuelEvent,
+    capacity: VehicleCapacity?,
+    costEntry: SessionCostEntry?,
+    defaultPrice: Double?,
+    homeCurrency: AppCurrency,
+    distUnit: DistanceUnit,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val estUnits = capacity?.value?.let { it * (ev.deltaPercent / 100.0) }
+    val costText = when {
+        costEntry != null && estUnits != null -> {
+            val localTotal = estUnits * costEntry.pricePerUnit
+            if (costEntry.currency == homeCurrency) {
+                homeCurrency.format(localTotal, 0)
+            } else {
+                val homeTotal = localTotal * costEntry.rateToHome
+                "${costEntry.currency.format(localTotal, 0)} (${homeCurrency.format(homeTotal, 0)})"
+            }
+        }
+        defaultPrice != null && estUnits != null -> homeCurrency.format(estUnits * defaultPrice, 0)
+        else -> null
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = if (ev.isElectric) {
+                    "Charged +${ev.deltaPercent.roundToInt()}% (${ev.fromPercent.roundToInt()}% → ${ev.toPercent.roundToInt()}%)"
+                } else {
+                    "Refuelled +${ev.deltaPercent.roundToInt()}% (${ev.fromPercent.roundToInt()}% → ${ev.toPercent.roundToInt()}%)"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            val sub = buildList {
+                add(formatEpochMs(ev.ts, "d MMM, HH:mm"))
+                ev.kmSincePrevious?.let { add("${distUnit.formatDistance(it)} since last") }
+                costText?.let { add(it) }
+            }.joinToString(" · ")
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
+        ev.mileageKm?.let {
+            MicroLabel(distUnit.formatDistance(it))
+        }
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(16.dp),
         )
     }
 }
