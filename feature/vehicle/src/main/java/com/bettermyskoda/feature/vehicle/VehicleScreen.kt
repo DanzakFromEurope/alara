@@ -888,6 +888,7 @@ private fun ChargingSection(
         Spacer(Modifier.height(8.dp))
         val isCharging = c.state?.equals("CHARGING", ignoreCase = true) == true
         val distUnit = LocalDistanceUnit.current
+        KV("Power", c.chargePowerInKw?.let { String.format(Locale.ROOT, "%.1f kW", it) })
         KV("Rate", c.chargingRateInKmPerHour?.takeIf { isCharging }?.let { distUnit.formatRate(it) })
         if (isCharging) {
             KV("Full in", c.remainingTimeToFullInMinutes?.let { "${it / 60}h ${it % 60}m" })

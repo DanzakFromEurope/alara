@@ -247,39 +247,6 @@ fun MetricsScreen(
                         StatStrip(stats, Modifier.padding(horizontal = 16.dp))
                     }
                 }
-                cached?.state?.charging?.let { charging ->
-                    item(key = "charging-$vin") {
-                        MetricSection(
-                            title = "Charging",
-                            icon = Icons.Default.Bolt,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                ChargingFigure(
-                                    label = "State",
-                                    value = sentenceCase(charging.state ?: "—"),
-                                    modifier = Modifier.weight(1.5f),
-                                )
-                                ChargingFigure(
-                                    label = "Power",
-                                    value = charging.chargePowerInKw?.let { "${it.roundToInt()} kW" } ?: "—",
-                                    modifier = Modifier.weight(1f),
-                                    alignment = Alignment.CenterHorizontally,
-                                )
-                                ChargingFigure(
-                                    label = "Target",
-                                    value = charging.targetSocInPercent?.let { "$it%" } ?: "—",
-                                    modifier = Modifier.weight(0.9f),
-                                    alignment = Alignment.End,
-                                )
-                            }
-                        }
-                    }
-                }
                 item(key = "driving-$vin") {
                     DrivingDataCard(
                         history = history,
@@ -798,10 +765,11 @@ private fun RefuelCostCard(
 
             if (consumption != null) {
                 val unitShort = if (capacity?.unit == CapacityUnit.KWh) "kWh" else "l"
+                val per100Compact = "100${distUnit.shortUnit}"
                 val stats = buildList {
-                    add(Stat("$unitShort / ${distUnit.perHundredLabel}", String.format(Locale.ROOT, "%.1f", distUnit.convertPer100(consumption)), null))
+                    add(Stat("$unitShort/$per100Compact", String.format(Locale.ROOT, "%.1f", distUnit.convertPer100(consumption)), null))
                     costPer100?.let {
-                        add(Stat("Cost / ${distUnit.perHundredLabel}", homeCurrency.format(distUnit.convertPer100(it), 0), null))
+                        add(Stat("Cost/$per100Compact", homeCurrency.format(distUnit.convertPer100(it), 0), null))
                     }
                     monthlySpend?.let {
                         add(Stat("30d spend", homeCurrency.format(it, 0), null))
