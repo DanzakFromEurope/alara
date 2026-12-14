@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Thermostat
@@ -270,11 +271,12 @@ fun VehicleScreen(
                         onSwipePreviousCar = onSwipePreviousCar,
                     )
                 }
+                val heroStats = heroStats(vehicle, distUnit)
                 item {
                     VehicleHero(
                         vehicle = vehicle,
                         accountLabel = state.accountLabel,
-                        imageLoader = imageLoader,
+                        stats = heroStats,
                         onShowDetails = if (vehicle != null) {
                             { showCarDetailsSheet = true }
                         } else {
@@ -282,12 +284,6 @@ fun VehicleScreen(
                         },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
-                }
-                val heroStats = heroStats(vehicle, distUnit)
-                if (heroStats.isNotEmpty()) {
-                    item {
-                        StatStrip(heroStats, Modifier.padding(horizontal = 16.dp))
-                    }
                 }
                 vehicle?.let { v ->
                     val quickActions = buildQuickActions(v)
@@ -477,36 +473,129 @@ fun VehicleScreen(
 private fun VehicleHero(
     vehicle: VehicleState?,
     accountLabel: String?,
-    imageLoader: ImageLoader,
+    stats: List<Stat>,
     onShowDetails: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier = modifier) {
-        HeroPanel(
-            eyebrow = accountLabel?.takeIf { it.isNotBlank() },
-            title = vehicle?.name ?: vehicle?.vin ?: "OurSkoda",
-            subtitle = null,
-            meta = listOfNotNull(vehicle?.licensePlate, vehicle?.vin),
-            pills = heroPills(vehicle),
-            renderUrl = null,
-            imageLoader = imageLoader,
-            // The car is already above this card, so the banner stays clean.
-            fallbackGlyph = false,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (onShowDetails != null) {
-            IconButton(
-                onClick = onShowDetails,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp),
+    val scheme = MaterialTheme.colorScheme
+    val lockedRaw = vehicle?.status?.overall?.get("locked")?.uppercase()
+    val lockState = when (lockedRaw) {
+        "YES" -> "Locked" to false
+        "NO" -> "Unlocked" to true
+        else -> null
+    }
+    androidx.compose.material3.Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = scheme.primaryContainer,
+        contentColor = scheme.onPrimaryContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Default.Info,
-                    contentDescription = "Car details",
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(20.dp),
+                Column(Modifier.weight(1f)) {
+                    accountLabel?.takeIf { it.isNotBlank() }?.let { eyebrow ->
+                        Text(
+                            text = eyebrow.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onPrimaryContainer.copy(alpha = 0.72f),
+                            maxLines = 1,
+                        )
+                    }
+                    Text(
+                        text = vehicle?.name ?: vehicle?.vin ?: "OurSkoda",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        color = scheme.onPrimaryContainer,
+                        maxLines = 1,
+                    )
+                }
+                lockState?.let { (label, isAlert) ->
+                    androidx.compose.material3.Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                        color = if (isAlert) scheme.errorContainer else scheme.surface.copy(alpha = 0.65f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isAlert) Icons.Default.LockOpen else Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = if (isAlert) scheme.onErrorContainer else scheme.onPrimaryContainer,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                color = if (isAlert) scheme.onErrorContainer else scheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+                if (onShowDetails != null) {
+                    IconButton(
+                        onClick = onShowDetails,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = "Car details",
+                            tint = scheme.onPrimaryContainer.copy(alpha = 0.85f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            if (stats.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                androidx.compose.material3.HorizontalDivider(
+                    color = scheme.onPrimaryContainer.copy(alpha = 0.14f),
                 )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    stats.forEach { stat ->
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    text = stat.value,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                    color = scheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                )
+                                stat.unit?.let { u ->
+                                    Text(
+                                        text = u,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                        modifier = Modifier.padding(start = 3.dp, bottom = 2.dp),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = stat.label.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onPrimaryContainer.copy(alpha = 0.72f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -950,8 +1039,8 @@ private fun AcSection(a: com.bettermyskoda.core.model.AcSection, outsideTemp: Do
         KV("Without external power", a.withoutExternalPower?.let { if (it) "On" else "Off" })
         KV("At unlock", a.atUnlock?.let { if (it) "On" else "Off" })
         KV("Window heating", a.windowHeatingEnabled?.let { if (it) "On" else "Off" })
-        KVEnum("Front window", a.windowHeatingFront)
-        KVEnum("Rear window", a.windowHeatingRear)
+        KVEnum("Front window heating", a.windowHeatingFront)
+        KVEnum("Rear window heating", a.windowHeatingRear)
     }
 }
 
