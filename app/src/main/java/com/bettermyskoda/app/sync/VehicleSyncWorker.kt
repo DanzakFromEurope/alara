@@ -8,6 +8,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.bettermyskoda.app.BetterMyskodaApplication
 import com.bettermyskoda.app.widget.VehicleWidgetProvider
 import kotlinx.coroutines.CancellationException
@@ -37,7 +38,6 @@ class VehicleSyncWorker(
             val cache = repository.vehicleCache.first()
             val vinsToCheck = if (vin != null) listOf(vin) else cache.keys.toList()
             val alertSettings = SmartAlertManager.loadSettings(applicationContext)
-            var needsFastPoll = false
             vinsToCheck.forEach { v ->
                 val state = cache[v]?.state ?: return@forEach
                 val label = accounts.find { v in it.vehicleVins }?.label?.takeIf { it.isNotBlank() }
@@ -51,21 +51,19 @@ class VehicleSyncWorker(
                     state.status?.overall?.get("locked")?.equals("NO", ignoreCase = true) == true &&
                     state.parkingPosition?.state != "IN_MOTION"
                 if (isCharging || isUnlockedParked) {
-                    needsFastPoll = true
-                }
-            }
-            if (needsFastPoll) {
-                val fastReq = OneTimeWorkRequestBuilder<VehicleSyncWorker>()
-                    .setInitialDelay(FAST_POLL_MINUTES, TimeUnit.MINUTES)
-                    .setConstraints(
-                        Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
+                    val fastReq = OneTimeWorkRequestBuilder<VehicleSyncWorker>()
+                        .setInputData(workDataOf(KEY_VIN to v))
+                        .setInitialDelay(FAST_POLL_MINUTES, TimeUnit.MINUTES)
+                        .setConstraints(
+                            Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
+                        )
+                        .build()
+                    WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                        "${FAST_POLL_WORK_NAME}_$v",
+                        ExistingWorkPolicy.REPLACE,
+                        fastReq,
                     )
-                    .build()
-                WorkManager.getInstance(applicationContext).enqueueUniqueWork(
-                    FAST_POLL_WORK_NAME,
-                    ExistingWorkPolicy.REPLACE,
-                    fastReq,
-                )
+                }
             }
             VehicleWidgetProvider.requestUpdate(applicationContext)
             Result.success()

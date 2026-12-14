@@ -48,13 +48,11 @@ class BetterMyskodaApplication : Application() {
 
     companion object {
         /**
-         * Background refresh every 15 minutes when Smart alerts are enabled, otherwise every
-         * 30 minutes. Respects per-key API quota.
+         * Background refresh every 15 minutes (4 req/h per key, well within the 50 req/h quota).
+         * Active charging or unlocked parked cars automatically step up to 5-min per-VIN polling.
          */
         fun scheduleBackgroundSync(context: Context) {
-            val alerts = SmartAlertManager.loadSettings(context)
-            val intervalMinutes = if (alerts.unlockedEnabled || alerts.energyEnabled) 15L else 30L
-            val request = PeriodicWorkRequestBuilder<VehicleSyncWorker>(intervalMinutes, TimeUnit.MINUTES)
+            val request = PeriodicWorkRequestBuilder<VehicleSyncWorker>(15L, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
