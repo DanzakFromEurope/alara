@@ -41,7 +41,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.OutlinedTextField
+import com.bettermyskoda.core.ui.components.AppOutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -965,14 +965,14 @@ private fun RefuelCostCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OutlinedTextField(
+                    AppOutlinedTextField(
                         value = unitsText,
                         onValueChange = { unitsText = it },
                         label = { Text("Actual $unitLabel") },
                         singleLine = true,
                         modifier = Modifier.weight(0.9f),
                     )
-                    OutlinedTextField(
+                    AppOutlinedTextField(
                         value = priceText,
                         onValueChange = { priceText = it },
                         label = { Text("Price / 1 $unitLabel") },
@@ -1054,7 +1054,7 @@ private fun RefuelCostCard(
             onDismissRequest = { showPriceDialog = false },
             title = { Text("Default price per 1 $unit") },
             text = {
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
                     label = { Text("Price per 1 $unit") },

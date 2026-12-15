@@ -22,7 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.bettermyskoda.core.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -126,7 +126,7 @@ fun GarageScreen(
                 onDismissRequest = { renamingAccount = null },
                 title = { Text("Rename account") },
                 text = {
-                    OutlinedTextField(
+                    AppOutlinedTextField(
                         value = text,
                         onValueChange = { text = it },
                         label = { Text("Label") },

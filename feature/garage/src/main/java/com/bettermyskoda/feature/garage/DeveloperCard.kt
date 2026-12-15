@@ -11,7 +11,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.bettermyskoda.core.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,7 +37,7 @@ fun DeveloperCard(
     ) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Developer", style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
                 label = { Text("API base URL") },

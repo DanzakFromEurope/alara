@@ -23,7 +23,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.bettermyskoda.core.ui.components.AppOutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -168,7 +168,7 @@ fun SpecDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = tank,
                     onValueChange = { input ->
                         tank = input.filter { it.isDigit() || it == '.' || it == ',' }
@@ -182,7 +182,7 @@ fun SpecDialog(
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = price,
                     onValueChange = { input ->
                         price = input.filter { it.isDigit() || it == '.' || it == ',' }
@@ -199,7 +199,7 @@ fun SpecDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = colour,
                     onValueChange = { colour = it },
                     label = { Text("Colour") },
@@ -208,7 +208,7 @@ fun SpecDialog(
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = dimensions,
                     onValueChange = { dimensions = it },
                     label = { Text("Dimensions") },
@@ -262,7 +262,7 @@ private fun EditableDropdownField(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        OutlinedTextField(
+        AppOutlinedTextField(
             value = value,
             onValueChange = onValueChange,
             label = { Text(label) },

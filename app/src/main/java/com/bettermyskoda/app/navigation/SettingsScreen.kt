@@ -51,8 +51,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -87,9 +91,22 @@ fun SettingsScreen(
     onOpenGarage: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(viewModel.snackbar) {
+        viewModel.snackbar?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.consumeSnackbar()
+        }
+    }
     Scaffold(
         contentWindowInsets = WindowInsets.statusBars,
         topBar = { ScreenTitle("Settings", caption = "App & accounts") },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(bottom = 84.dp),
+            )
+        },
     ) { padding ->
         Box(
             Modifier
@@ -389,6 +406,13 @@ class SettingsViewModel(
     var homeCurrency by mutableStateOf(AppCurrency.EUR)
         private set
 
+    var snackbar by mutableStateOf<String?>(null)
+        private set
+
+    fun consumeSnackbar() {
+        snackbar = null
+    }
+
     init {
         viewModelScope.launch {
             repository.apiBaseUrl.collectLatest { apiBaseUrl = it }
@@ -405,7 +429,16 @@ class SettingsViewModel(
     }
 
     fun applyApiBaseUrl(url: String) {
-        viewModelScope.launch { repository.setApiBaseUrl(url) }
+        viewModelScope.launch {
+            repository.setApiBaseUrl(url)
+            val isReal = url.isBlank() || url.trimEnd('/') == SettingsStore.DEFAULT_API_BASE_URL.trimEnd('/')
+            snackbar = if (isReal) {
+                "Switched to real MySkoda API — refreshing…"
+            } else {
+                "Switched to mock API — refreshing…"
+            }
+            repository.refreshAll()
+        }
     }
 
     fun applyThemeMode(mode: ThemeMode) {

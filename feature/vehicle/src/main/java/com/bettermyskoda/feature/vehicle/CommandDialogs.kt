@@ -9,7 +9,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.bettermyskoda.core.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -320,7 +320,7 @@ private fun AuxHeatingDialog(
                     }
                 }
                 if (requiresSpin) {
-                    OutlinedTextField(
+                    AppOutlinedTextField(
                         value = spin,
                         onValueChange = { spin = it.filter(Char::isDigit).take(6) },
                         label = { Text("S-PIN") },

@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -293,8 +295,9 @@ fun BetterMyskodaApp(container: AppContainer, startVin: String? = null) {
             }
         }
 
-        // Floating pill bar overlay (TikTok-style), hidden during onboarding.
-        if (route != ROUTE_ONBOARDING) Box(
+        // Floating pill bar overlay (TikTok-style), hidden during onboarding or when keyboard is open.
+        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        if (route != ROUTE_ONBOARDING && !imeVisible) Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()

@@ -7,6 +7,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
@@ -41,10 +43,14 @@ fun ScrollToTopButton(
     threshold: Dp = 96.dp,
 ) {
     val scope = rememberCoroutineScope()
-    val thresholdPx = with(LocalDensity.current) { threshold.roundToPx() }
+    val density = LocalDensity.current
+    val thresholdPx = with(density) { threshold.roundToPx() }
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     AnimatedVisibility(
-        visible = listState.firstVisibleItemIndex > 0 ||
-            listState.firstVisibleItemScrollOffset > thresholdPx,
+        visible = !imeVisible && (
+            listState.firstVisibleItemIndex > 0 ||
+                listState.firstVisibleItemScrollOffset > thresholdPx
+            ),
         enter = fadeIn() + scaleIn(initialScale = 0.8f),
         exit = fadeOut() + scaleOut(targetScale = 0.8f),
         modifier = modifier.padding(bottom = bottomPadding),

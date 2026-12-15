@@ -49,7 +49,7 @@ import androidx.compose.material.icons.filled.WbCloudy
 import android.content.Context
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
+import com.bettermyskoda.core.ui.components.AppOutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
 import com.bettermyskoda.core.model.RefuelEvent
 import com.bettermyskoda.core.model.refuelEvents
@@ -157,6 +157,15 @@ fun VehicleScreen(
     var showSpecDialog by remember { mutableStateOf(false) }
     var showCarDetailsSheet by remember { mutableStateOf(false) }
     var refuelPromptEvent by remember { mutableStateOf<RefuelEvent?>(null) }
+    var confirmStopCharging by remember { mutableStateOf(false) }
+
+    fun dispatchCommand(command: VehicleCommand) {
+        if (command is VehicleCommand.StopCharging) {
+            confirmStopCharging = true
+        } else {
+            viewModel.sendCommand(command)
+        }
+    }
     // Lives above the LazyColumn so the drive-in is not replayed when the car stage is
     // disposed by scrolling down and then composed again on the way back up.
     var carDroveIn by remember { mutableStateOf(false) }
@@ -167,9 +176,11 @@ fun VehicleScreen(
         paint = sampledCarPaint(context, vehicle?.renderUrl)
     }
 
-    // Prompt once when a newly recorded refuel/recharge event appears in local history (within 24h).
-    LaunchedEffect(vin, state.history.size) {
+    // Prompt once when a newly finished refuel/recharge event appears in local history (within 24h).
+    val isCurrentlyCharging = vehicle?.charging?.state?.equals("CHARGING", ignoreCase = true) == true
+    LaunchedEffect(vin, state.history.size, isCurrentlyCharging) {
         val latest = state.history.refuelEvents(maxEvents = 1).firstOrNull() ?: return@LaunchedEffect
+        if (latest.isElectric && isCurrentlyCharging) return@LaunchedEffect
         val isRecent = System.currentTimeMillis() - latest.ts < 24L * 60 * 60 * 1000
         if (!isRecent) return@LaunchedEffect
         val prefs = context.getSharedPreferences("refuel_prompts", Context.MODE_PRIVATE)
@@ -292,7 +303,7 @@ fun VehicleScreen(
                             QuickActionsBar(
                                 actions = quickActions,
                                 pendingCommand = state.pendingCommand,
-                                onCommand = viewModel::sendCommand,
+                                onCommand = ::dispatchCommand,
                                 onRequestDialog = { activeDialog = it },
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
@@ -383,7 +394,7 @@ fun VehicleScreen(
                             OperationsSection(
                                 ops = commands,
                                 pendingCommand = state.pendingCommand,
-                                onCommand = viewModel::sendCommand,
+                                onCommand = ::dispatchCommand,
                                 onRequestDialog = { activeDialog = it },
                                 onUnsupported = { op ->
                                     viewModel.showMessage("'$op' isn't supported by OurSkoda yet")
@@ -419,6 +430,26 @@ fun VehicleScreen(
                 onEditSpec = {
                     showCarDetailsSheet = false
                     showSpecDialog = true
+                },
+            )
+        }
+        if (confirmStopCharging) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmStopCharging = false },
+                title = { Text("Stop charging?") },
+                text = { Text("This will stop the active charging session on your car.") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            confirmStopCharging = false
+                            viewModel.sendCommand(VehicleCommand.StopCharging)
+                        },
+                    ) { Text("Stop charge") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = { confirmStopCharging = false },
+                    ) { Text("Cancel") }
                 },
             )
         }
@@ -891,8 +922,13 @@ private fun ChargingSection(
         KV("Power", c.chargePowerInKw?.let { String.format(Locale.ROOT, "%.1f kW", it) })
         KV("Rate", c.chargingRateInKmPerHour?.takeIf { isCharging }?.let { distUnit.formatRate(it) })
         if (isCharging) {
-            KV("Full in", c.remainingTimeToFullInMinutes?.let { "${it / 60}h ${it % 60}m" })
-            KV("Fully charged at", c.fullyChargedAtEpochMs?.let { formatDateTime(it) })
+            val now = System.currentTimeMillis()
+            val etaMs = c.remainingTimeToFullInMinutes?.takeIf { it > 0 }?.let { mins ->
+                (c.capturedAtEpochMs ?: now) + mins * 60_000L
+            }?.takeIf { it > now }
+                ?: c.fullyChargedAtEpochMs?.takeIf { it > now }
+            KV("Full in", c.remainingTimeToFullInMinutes?.takeIf { it > 0 }?.let { "${it / 60}h ${it % 60}m" })
+            KV("Fully charged at", etaMs?.let { formatDateTime(it) })
         }
         KVEnum("Plug", c.plugConnectionState)
         KVEnum("Plug lock", c.plugLockState)
@@ -1359,7 +1395,7 @@ private fun RefuelPricePromptDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
                     label = { Text("Price per 1 $unit") },

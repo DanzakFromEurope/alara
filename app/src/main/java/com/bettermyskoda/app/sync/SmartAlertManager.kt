@@ -119,9 +119,10 @@ object SmartAlertManager {
             }
             if (chargingState != null) editor.putString(lastChargingKey, chargingState)
 
-            // Unreviewed recent charging / refuel session reminder (within 24h, not yet in SessionCostStore)
+            // Unreviewed recent charging / refuel session reminder (only after charging has finished)
+            val isCurrentlyCharging = chargingState == "CHARGING"
             val latestSession = history.refuelEvents(maxEvents = 3).firstOrNull()
-            if (latestSession != null && (now - latestSession.ts) <= 24L * 60 * 60 * 1000) {
+            if (latestSession != null && !(latestSession.isElectric && isCurrentlyCharging) && (now - latestSession.ts) <= 24L * 60 * 60 * 1000) {
                 val reviewed = SessionCostStore.loadForVin(context, vin).containsKey(latestSession.sessionKey)
                 val notifiedKey = "session_review_notified_$vin"
                 val alreadyNotifiedKey = statePrefs.getString(notifiedKey, null)

@@ -32,7 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.bettermyskoda.core.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -114,7 +114,7 @@ fun OnboardingScreen(
                 Icon(Icons.Default.OpenInNew, contentDescription = null, Modifier.size(16.dp))
             }
 
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = state.label,
                 onValueChange = viewModel::onLabelChange,
                 label = { Text("Car label (optional)") },
@@ -124,7 +124,7 @@ fun OnboardingScreen(
             )
 
             var showApiKey by remember { mutableStateOf(false) }
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = state.apiKey,
                 onValueChange = viewModel::onApiKeyChange,
                 label = { Text("API key") },
@@ -149,7 +149,7 @@ fun OnboardingScreen(
             val vinLooksWrong = vinDetails == null &&
                 state.parsedVins.any { it.length >= 17 } &&
                 state.parsedVins.any { !VinValidator.isValid(it) }
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = state.vinsText,
                 onValueChange = viewModel::onVinsChange,
                 label = { Text("Vehicle VIN(s)") },
@@ -269,7 +269,7 @@ fun OnboardingScreen(
                         )
                     }
                 }
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = state.trim,
                     onValueChange = viewModel::onTrimChange,
                     label = { Text("Trim (or type custom)") },
@@ -291,7 +291,7 @@ fun OnboardingScreen(
                             )
                         }
                     }
-                    OutlinedTextField(
+                    AppOutlinedTextField(
                         value = state.engine,
                         onValueChange = viewModel::onEngineChange,
                         label = { Text("Engine (or type custom)") },

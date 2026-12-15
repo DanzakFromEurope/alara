@@ -164,7 +164,12 @@ fun ChargingProgressGauge(
             }
             val isCharging = charging.state?.equals("CHARGING", ignoreCase = true) == true
             if (isCharging) {
-                charging.fullyChargedAtEpochMs?.let { eta ->
+                val now = System.currentTimeMillis()
+                val etaMs = charging.remainingTimeToFullInMinutes?.takeIf { it > 0 }?.let { mins ->
+                    (charging.capturedAtEpochMs ?: now) + mins * 60_000L
+                }?.takeIf { it > now }
+                    ?: charging.fullyChargedAtEpochMs?.takeIf { it > now }
+                etaMs?.let { eta ->
                     add("Full at ${formatEpochMs(eta, "HH:mm")}" to StatusTone.Neutral)
                 } ?: charging.remainingTimeToFullInMinutes?.takeIf { it > 0 }?.let { mins ->
                     val h = mins / 60

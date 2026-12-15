@@ -39,7 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.bettermyskoda.core.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -382,7 +382,7 @@ private fun AddServiceEntrySheet(
                 }
             }
 
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text("Title") },
@@ -395,7 +395,7 @@ private fun AddServiceEntrySheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = mileage,
                     onValueChange = { s -> mileage = s.filter { it.isDigit() } },
                     label = { Text("Odometer (km)") },
@@ -403,7 +403,7 @@ private fun AddServiceEntrySheet(
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = cost,
                     onValueChange = { s -> cost = s.filter { it.isDigit() || it == '.' || it == ',' } },
                     label = { Text("Cost (optional)") },
@@ -413,7 +413,7 @@ private fun AddServiceEntrySheet(
                 )
             }
 
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
                 label = { Text("Notes (optional)") },
