@@ -72,15 +72,25 @@ object SmartAlertManager {
         val now = System.currentTimeMillis()
         val vin = vehicle.vin
 
-        // 1. Unlocked car alert (with configurable delay after parking)
+        // 1. Unlocked car alert (with configurable delay after parking; suppressed if driving)
         if (settings.unlockedEnabled) {
             val isUnlocked = vehicle.status?.overall?.get("locked")?.equals("NO", ignoreCase = true) == true
-            val isParked = vehicle.parkingPosition?.state != "IN_MOTION"
+            val isInMotion = vehicle.parkingPosition?.state?.equals("IN_MOTION", ignoreCase = true) == true
+            val isConfirmedParked = vehicle.parkingPosition != null && !isInMotion && vehicle.parkingPosition?.latitude != null
+            val currentOdo = vehicle.odometer?.mileageInKm
             val firstKey = "unlocked_since_$vin"
+            val odoKey = "unlocked_odo_$vin"
             val notifiedKey = "unlocked_notified_$vin"
-            if (isUnlocked && isParked) {
+
+            val startOdo = statePrefs.getLong(odoKey, -1L)
+            val hasMoved = currentOdo != null && startOdo >= 0L && currentOdo > startOdo
+
+            if (isUnlocked && isConfirmedParked && !hasMoved) {
                 val firstSeen = statePrefs.getLong(firstKey, 0L).let { if (it == 0L) now else it }
-                if (statePrefs.getLong(firstKey, 0L) == 0L) editor.putLong(firstKey, firstSeen)
+                if (statePrefs.getLong(firstKey, 0L) == 0L) {
+                    editor.putLong(firstKey, firstSeen)
+                    if (currentOdo != null) editor.putLong(odoKey, currentOdo)
+                }
                 val elapsedMs = now - firstSeen
                 val delayMs = settings.unlockedDelayMinutes * 60_000L
                 val alreadyNotified = statePrefs.getBoolean(notifiedKey, false)
@@ -95,6 +105,7 @@ object SmartAlertManager {
                 }
             } else {
                 editor.remove(firstKey)
+                editor.remove(odoKey)
                 editor.putBoolean(notifiedKey, false)
             }
         }

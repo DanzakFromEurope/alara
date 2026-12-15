@@ -178,7 +178,8 @@ fun VehicleScreen(
 
     // Prompt once when a newly finished refuel/recharge event appears in local history (within 24h).
     val isCurrentlyCharging = vehicle?.charging?.state?.equals("CHARGING", ignoreCase = true) == true
-    LaunchedEffect(vin, state.history.size, isCurrentlyCharging) {
+    LaunchedEffect(vin, vehicle != null, state.history.size, isCurrentlyCharging) {
+        if (vehicle == null) return@LaunchedEffect
         val latest = state.history.refuelEvents(maxEvents = 1).firstOrNull() ?: return@LaunchedEffect
         if (latest.isElectric && isCurrentlyCharging) return@LaunchedEffect
         val isRecent = System.currentTimeMillis() - latest.ts < 24L * 60 * 60 * 1000
@@ -919,7 +920,18 @@ private fun ChargingSection(
         Spacer(Modifier.height(8.dp))
         val isCharging = c.state?.equals("CHARGING", ignoreCase = true) == true
         val distUnit = LocalDistanceUnit.current
-        KV("Power", c.chargePowerInKw?.let { String.format(Locale.ROOT, "%.1f kW", it) })
+        val kwhToTarget = if (currentSoc != null && capacity != null && capacity.unit == CapacityUnit.KWh && targetSoc > currentSoc) {
+            (targetSoc - currentSoc) / 100.0 * capacity.value
+        } else null
+        val estimatedPowerKw = if (c.chargePowerInKw == null && isCharging && kwhToTarget != null) {
+            c.remainingTimeToFullInMinutes?.takeIf { it > 0 }?.let { mins ->
+                (kwhToTarget / (mins / 60.0)).takeIf { it in 0.5..350.0 }
+            }
+        } else null
+        when {
+            c.chargePowerInKw != null -> KV("Power", String.format(Locale.ROOT, "%.1f kW", c.chargePowerInKw))
+            estimatedPowerKw != null -> KV("Power (est.)", "~${String.format(Locale.ROOT, "%.1f", estimatedPowerKw)} kW")
+        }
         KV("Rate", c.chargingRateInKmPerHour?.takeIf { isCharging }?.let { distUnit.formatRate(it) })
         if (isCharging) {
             val now = System.currentTimeMillis()
