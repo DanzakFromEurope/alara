@@ -105,6 +105,7 @@ import com.bettermyskoda.core.model.VehicleOperation
 import com.bettermyskoda.core.model.VehicleError
 import com.bettermyskoda.core.model.DistanceUnit
 import com.bettermyskoda.core.model.VehicleSpec
+import com.bettermyskoda.core.ui.theme.LocalAppCurrency
 import com.bettermyskoda.core.ui.theme.LocalDistanceUnit
 import com.bettermyskoda.core.model.VehicleState
 import com.bettermyskoda.core.model.VinValidator
@@ -455,13 +456,29 @@ fun VehicleScreen(
             )
         }
         refuelPromptEvent?.let { event ->
+            val homeCurrency = LocalAppCurrency.current
             RefuelPricePromptDialog(
                 event = event,
                 currentPrice = state.spec.energyPricePerUnit,
+                currencySymbol = homeCurrency.symbol,
                 onDismiss = { refuelPromptEvent = null },
                 onSave = { price ->
                     refuelPromptEvent = null
-                    viewModel.saveSpec(state.spec.copy(energyPricePerUnit = price))
+                    // Save price to this specific session in session_costs_v1 (read by SessionCostStore).
+                    val prefs = context.getSharedPreferences("session_costs_v1", Context.MODE_PRIVATE)
+                    val root = runCatching {
+                        org.json.JSONObject(prefs.getString(vin, null) ?: "{}")
+                    }.getOrElse { org.json.JSONObject() }
+                    root.put(
+                        event.sessionKey,
+                        org.json.JSONObject().apply {
+                            put("pricePerUnit", price)
+                            put("currencyCode", homeCurrency.code)
+                            put("homeCurrencyCode", homeCurrency.code)
+                            put("rateToHome", 1.0)
+                        },
+                    )
+                    prefs.edit().putString(vin, root.toString()).apply()
                 },
             )
         }
@@ -911,9 +928,10 @@ private fun ChargingSection(
         Spacer(Modifier.height(10.dp))
         val currentSoc = c.batterySocInPercent
         val targetSoc = c.targetSocInPercent ?: 100
+        val homeCurrency = LocalAppCurrency.current
         if (currentSoc != null && capacity != null && capacity.unit == CapacityUnit.KWh && targetSoc > currentSoc) {
             val kwhNeeded = (targetSoc - currentSoc) / 100.0 * capacity.value
-            val costStr = energyPricePerUnit?.let { " · ~${String.format(Locale.ROOT, "%.0f", kwhNeeded * it)}" } ?: ""
+            val costStr = energyPricePerUnit?.let { " · ~${homeCurrency.format(kwhNeeded * it, 0)}" } ?: ""
             KV("To $targetSoc%", "~${String.format(Locale.ROOT, "%.1f", kwhNeeded)} kWh$costStr")
         }
         Hairline()
@@ -1388,6 +1406,7 @@ private fun formatDateTime(epochMs: Long): String =
 private fun RefuelPricePromptDialog(
     event: RefuelEvent,
     currentPrice: Double?,
+    currencySymbol: String,
     onDismiss: () -> Unit,
     onSave: (Double) -> Unit,
 ) {
@@ -1403,14 +1422,14 @@ private fun RefuelPricePromptDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Update your price per 1 $unit so cost/100 km and fill-up estimates stay accurate.",
+                    "Save the price per 1 $unit ($currencySymbol) for this session (${event.fromPercent.roundToInt()}% → ${event.toPercent.roundToInt()}%).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 AppOutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    label = { Text("Price per 1 $unit") },
+                    label = { Text("Price per 1 $unit ($currencySymbol)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),

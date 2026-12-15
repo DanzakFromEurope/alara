@@ -724,13 +724,36 @@ private fun RefuelCostCard(
             "Estimating with $nominalHint — change it under Car → Info (i)."
         else -> null
     }
-    val last30Km = remember(history) {
-        history.distanceSince(System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000)
+    val cutoff30d = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+    val last30Km = remember(history) { history.distanceSince(cutoff30d) }
+    val recent30Events = remember(events) { events.filter { it.ts >= cutoff30d } }
+    // Sum actual 30d spend from per-session overrides (converted with frozen rates), falling back to default price.
+    val (sessionSpend30d, sessionUnits30d) = remember(recent30Events, sessionCosts, capacity, spec.energyPricePerUnit) {
+        var totalCost = 0.0
+        var totalUnits = 0.0
+        var anyPriced = false
+        for (ev in recent30Events) {
+            val entry = sessionCosts[ev.sessionKey]
+            val units = entry?.actualUnits ?: capacity?.value?.let { it * (ev.deltaPercent / 100.0) } ?: continue
+            val homeCost = when {
+                entry != null -> units * entry.pricePerUnit * entry.rateToHome
+                spec.energyPricePerUnit != null -> units * spec.energyPricePerUnit!!
+                else -> null
+            } ?: continue
+            totalCost += homeCost
+            totalUnits += units
+            anyPriced = true
+        }
+        (if (anyPriced) totalCost else null) to totalUnits
     }
-    val costPer100 = if (consumption != null && spec.energyPricePerUnit != null) {
-        consumption * spec.energyPricePerUnit!!
+    val effectiveUnitPrice = when {
+        sessionSpend30d != null && sessionUnits30d > 0.0 -> sessionSpend30d / sessionUnits30d
+        else -> spec.energyPricePerUnit
+    }
+    val costPer100 = if (consumption != null && effectiveUnitPrice != null) {
+        consumption * effectiveUnitPrice
     } else null
-    val monthlySpend = if (costPer100 != null && last30Km > 0) {
+    val monthlySpend = sessionSpend30d ?: if (costPer100 != null && last30Km > 0) {
         costPer100 * (last30Km / 100.0)
     } else null
 
@@ -763,11 +786,13 @@ private fun RefuelCostCard(
             Hairline()
             Spacer(Modifier.height(10.dp))
 
-            if (consumption != null) {
+            if (consumption != null || monthlySpend != null) {
                 val unitShort = if (capacity?.unit == CapacityUnit.KWh) "kWh" else "l"
                 val per100Compact = "100${distUnit.shortUnit}"
                 val stats = buildList {
-                    add(Stat("$unitShort/$per100Compact", String.format(Locale.ROOT, "%.1f", distUnit.convertPer100(consumption)), null))
+                    consumption?.let {
+                        add(Stat("$unitShort/$per100Compact", String.format(Locale.ROOT, "%.1f", distUnit.convertPer100(it)), null))
+                    }
                     costPer100?.let {
                         add(Stat("Cost/$per100Compact", homeCurrency.format(distUnit.convertPer100(it), 0), null))
                     }
