@@ -18,6 +18,8 @@ data class SessionCostEntry(
     val rateToHome: Double,
     /** Optional owner-entered exact kWh or litres billed (overrides % × capacity estimate). */
     val actualUnits: Double? = null,
+    /** Optional manual override for whether cabin AC/preconditioning ran during this session. */
+    val acWasActiveOverride: Boolean? = null,
     val note: String? = null,
 ) {
     val currency: AppCurrency get() = AppCurrency.fromCode(currencyCode)
@@ -43,6 +45,7 @@ object SessionCostStore {
                     homeCurrencyCode = obj.optString("homeCurrencyCode", AppCurrency.EUR.code),
                     rateToHome = obj.optDouble("rateToHome", 1.0),
                     actualUnits = obj.optDouble("actualUnits").takeIf { !it.isNaN() && it > 0.0 },
+                    acWasActiveOverride = if (obj.has("acWasActiveOverride")) obj.optBoolean("acWasActiveOverride") else null,
                     note = obj.optString("note").takeIf { it.isNotBlank() },
                 )
             }
@@ -68,6 +71,7 @@ object SessionCostStore {
                     put("homeCurrencyCode", v.homeCurrencyCode)
                     put("rateToHome", v.rateToHome)
                     v.actualUnits?.let { put("actualUnits", it) }
+                    v.acWasActiveOverride?.let { put("acWasActiveOverride", it) }
                     v.note?.let { put("note", it) }
                 },
             )

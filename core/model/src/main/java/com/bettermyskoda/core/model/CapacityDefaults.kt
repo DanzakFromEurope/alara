@@ -6,10 +6,14 @@ enum class CapacityUnit {
     KWh,
 }
 
-/** Tank or battery size together with the unit it is measured in. */
+/** Tank or battery size together with the unit it is measured in.
+ *  For batteries ([CapacityUnit.KWh]), [value] is always the net usable capacity
+ *  (which 0–100% SoC maps to) and [grossValue] optionally records the nominal/gross size.
+ */
 data class VehicleCapacity(
     val value: Double,
     val unit: CapacityUnit,
+    val grossValue: Double? = null,
 ) {
     /** Short unit for labels: `l` for a tank, `kWh` for a battery. */
     val unitLabel: String get() = if (unit == CapacityUnit.KWh) "kWh" else "l"
@@ -36,16 +40,16 @@ private data class CapacityRule(
  */
 private val capacityDatabase: List<CapacityRule> = listOf(
     // --- Citigo ---
-    CapacityRule("citigo", listOf("iv"), VehicleCapacity(36.8, CapacityUnit.KWh)),
-    CapacityRule("citigoe", emptyList(), VehicleCapacity(36.8, CapacityUnit.KWh)),
+    CapacityRule("citigo", listOf("iv"), VehicleCapacity(32.3, CapacityUnit.KWh, grossValue = 36.8)),
+    CapacityRule("citigoe", emptyList(), VehicleCapacity(32.3, CapacityUnit.KWh, grossValue = 36.8)),
     CapacityRule("citigo", emptyList(), VehicleCapacity(35.0, CapacityUnit.Litres)),
 
     // --- Octavia (IV / III) ---
-    // PHEV (Octavia iV / RS iV): 40 L tank + 13.0 kWh battery
+    // PHEV (Octavia iV / RS iV): 40 L tank + 10.4 kWh usable (13.0 kWh gross) battery
     CapacityRule("octavia", listOf("iv"), VehicleCapacity(40.0, CapacityUnit.Litres)),
-    CapacityRule("octavia", listOf("iv"), VehicleCapacity(13.0, CapacityUnit.KWh)),
+    CapacityRule("octavia", listOf("iv"), VehicleCapacity(10.4, CapacityUnit.KWh, grossValue = 13.0)),
     CapacityRule("octavia", listOf("phev"), VehicleCapacity(40.0, CapacityUnit.Litres)),
-    CapacityRule("octavia", listOf("phev"), VehicleCapacity(13.0, CapacityUnit.KWh)),
+    CapacityRule("octavia", listOf("phev"), VehicleCapacity(10.4, CapacityUnit.KWh, grossValue = 13.0)),
     // 4x4 & Scout: 55 L
     CapacityRule("octavia", listOf("4x4"), VehicleCapacity(55.0, CapacityUnit.Litres)),
     CapacityRule("octavia", listOf("scout"), VehicleCapacity(55.0, CapacityUnit.Litres)),
@@ -58,12 +62,12 @@ private val capacityDatabase: List<CapacityRule> = listOf(
 
     // --- Superb ---
     CapacityRule("superb", listOf("iv"), VehicleCapacity(50.0, CapacityUnit.Litres)),
-    CapacityRule("superb", listOf("iv"), VehicleCapacity(13.0, CapacityUnit.KWh)),
+    CapacityRule("superb", listOf("iv"), VehicleCapacity(10.4, CapacityUnit.KWh, grossValue = 13.0)),
     CapacityRule("superb", emptyList(), VehicleCapacity(66.0, CapacityUnit.Litres)),
 
     // --- Kodiaq ---
     CapacityRule("kodiaq", listOf("iv"), VehicleCapacity(45.0, CapacityUnit.Litres)),
-    CapacityRule("kodiaq", listOf("iv"), VehicleCapacity(25.7, CapacityUnit.KWh)),
+    CapacityRule("kodiaq", listOf("iv"), VehicleCapacity(19.7, CapacityUnit.KWh, grossValue = 25.7)),
     CapacityRule("kodiaq", listOf("4x4"), VehicleCapacity(58.0, CapacityUnit.Litres)),
     CapacityRule("kodiaq", listOf("rs"), VehicleCapacity(58.0, CapacityUnit.Litres)),
     CapacityRule("kodiaq", emptyList(), VehicleCapacity(55.0, CapacityUnit.Litres)),
@@ -77,24 +81,24 @@ private val capacityDatabase: List<CapacityRule> = listOf(
     CapacityRule("scala", emptyList(), VehicleCapacity(50.0, CapacityUnit.Litres)),
     CapacityRule("kamiq", emptyList(), VehicleCapacity(50.0, CapacityUnit.Litres)),
 
-    // --- Enyaq (usable kWh) ---
-    CapacityRule("enyaq", listOf("50"), VehicleCapacity(52.0, CapacityUnit.KWh)),
-    CapacityRule("enyaq", listOf("60"), VehicleCapacity(58.0, CapacityUnit.KWh)),
-    CapacityRule("enyaq", emptyList(), VehicleCapacity(77.0, CapacityUnit.KWh)),
+    // --- Enyaq (usable / gross kWh) ---
+    CapacityRule("enyaq", listOf("50"), VehicleCapacity(52.0, CapacityUnit.KWh, grossValue = 55.0)),
+    CapacityRule("enyaq", listOf("60"), VehicleCapacity(58.0, CapacityUnit.KWh, grossValue = 62.0)),
+    CapacityRule("enyaq", emptyList(), VehicleCapacity(77.0, CapacityUnit.KWh, grossValue = 82.0)),
 
-    // --- Elroq (usable kWh) ---
-    CapacityRule("elroq", listOf("50"), VehicleCapacity(52.0, CapacityUnit.KWh)),
-    CapacityRule("elroq", listOf("60"), VehicleCapacity(59.0, CapacityUnit.KWh)),
-    CapacityRule("elroq", emptyList(), VehicleCapacity(77.0, CapacityUnit.KWh)),
+    // --- Elroq (usable / gross kWh) ---
+    CapacityRule("elroq", listOf("50"), VehicleCapacity(52.0, CapacityUnit.KWh, grossValue = 55.0)),
+    CapacityRule("elroq", listOf("60"), VehicleCapacity(59.0, CapacityUnit.KWh, grossValue = 63.0)),
+    CapacityRule("elroq", emptyList(), VehicleCapacity(77.0, CapacityUnit.KWh, grossValue = 82.0)),
 
-    // --- Epiq (usable kWh) ---
-    CapacityRule("epiq", listOf("38"), VehicleCapacity(38.0, CapacityUnit.KWh)),
-    CapacityRule("epiq", emptyList(), VehicleCapacity(56.0, CapacityUnit.KWh)),
+    // --- Epiq (usable / gross kWh) ---
+    CapacityRule("epiq", listOf("38"), VehicleCapacity(38.0, CapacityUnit.KWh, grossValue = 40.0)),
+    CapacityRule("epiq", emptyList(), VehicleCapacity(56.0, CapacityUnit.KWh, grossValue = 58.0)),
 
-    // --- Peaq (usable kWh) ---
-    CapacityRule("peaq", listOf("77"), VehicleCapacity(77.0, CapacityUnit.KWh)),
-    CapacityRule("peaq", listOf("85"), VehicleCapacity(77.0, CapacityUnit.KWh)),
-    CapacityRule("peaq", emptyList(), VehicleCapacity(86.0, CapacityUnit.KWh)),
+    // --- Peaq (usable / gross kWh) ---
+    CapacityRule("peaq", listOf("77"), VehicleCapacity(77.0, CapacityUnit.KWh, grossValue = 82.0)),
+    CapacityRule("peaq", listOf("85"), VehicleCapacity(77.0, CapacityUnit.KWh, grossValue = 82.0)),
+    CapacityRule("peaq", emptyList(), VehicleCapacity(86.0, CapacityUnit.KWh, grossValue = 91.0)),
 )
 
 /**
@@ -141,9 +145,13 @@ fun resolveCapacity(
     engine: String? = null,
 ): VehicleCapacity? {
     val unit = if (burnsFuel) CapacityUnit.Litres else CapacityUnit.KWh
-    val value = ownerValue?.takeIf { it > 0.0 }
-        ?: defaultCapacityFor(model = model, trim = trim, engine = engine, preferredUnit = unit)?.value
-    return value?.let { VehicleCapacity(it, unit) }
+    val fallback = defaultCapacityFor(model = model, trim = trim, engine = engine, preferredUnit = unit)
+    val owner = ownerValue?.takeIf { it > 0.0 }
+    return when {
+        owner != null -> VehicleCapacity(owner, unit, grossValue = fallback?.grossValue)
+        fallback != null -> VehicleCapacity(fallback.value, unit, grossValue = fallback.grossValue)
+        else -> null
+    }
 }
 
 /** True when an engine of the car reports a fuel level — i.e. the car burns fuel. */

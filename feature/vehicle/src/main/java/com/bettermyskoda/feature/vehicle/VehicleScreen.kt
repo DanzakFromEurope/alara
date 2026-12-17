@@ -427,6 +427,7 @@ fun VehicleScreen(
             CarDetailsBottomSheet(
                 v = vehicle,
                 spec = state.spec,
+                history = state.history,
                 paint = paint,
                 onDismiss = { showCarDetailsSheet = false },
                 onEditSpec = {
@@ -457,14 +458,24 @@ fun VehicleScreen(
         }
         refuelPromptEvent?.let { event ->
             val homeCurrency = LocalAppCurrency.current
+            val modelHint = listOfNotNull(vehicle?.name, state.accountLabel).joinToString(" ")
+            val capacity = resolveCapacity(
+                modelHint,
+                state.spec.tankCapacityLitres,
+                burnsFuel = !event.isElectric,
+                trim = state.spec.trim,
+                engine = state.spec.engine,
+            )
+            val estimatedUnits = capacity?.value?.let { it * (event.deltaPercent / 100.0) }
             RefuelPricePromptDialog(
                 event = event,
                 currentPrice = state.spec.energyPricePerUnit,
+                estimatedUnits = estimatedUnits,
                 currencySymbol = homeCurrency.symbol,
                 onDismiss = { refuelPromptEvent = null },
-                onSave = { price ->
+                onSave = { price, actualUnits ->
                     refuelPromptEvent = null
-                    // Save price to this specific session in session_costs_v1 (read by SessionCostStore).
+                    // Save price (and optional charger-reported kWh/l) to this specific session in session_costs_v1.
                     val prefs = context.getSharedPreferences("session_costs_v1", Context.MODE_PRIVATE)
                     val root = runCatching {
                         org.json.JSONObject(prefs.getString(vin, null) ?: "{}")
@@ -476,6 +487,7 @@ fun VehicleScreen(
                             put("currencyCode", homeCurrency.code)
                             put("homeCurrencyCode", homeCurrency.code)
                             put("rateToHome", 1.0)
+                            if (actualUnits != null) put("actualUnits", actualUnits)
                         },
                     )
                     prefs.edit().putString(vin, root.toString()).apply()
@@ -1008,6 +1020,7 @@ private fun DrivingDataSection(
 private fun CarDetailsBottomSheet(
     v: VehicleState,
     spec: VehicleSpec,
+    history: List<com.bettermyskoda.core.model.VehicleSnapshot>,
     paint: VehiclePaint?,
     onDismiss: () -> Unit,
     onEditSpec: () -> Unit,
@@ -1067,10 +1080,57 @@ private fun CarDetailsBottomSheet(
             }
             KV("Dimensions", spec.dimensions ?: defaultDims?.let { "$it (nominal)" })
             val capacity = resolveCapacity(v.name, spec.tankCapacityLitres, v.burnsFuel, trim = spec.trim, engine = spec.engine)
-            KV(
-                "Tank / battery",
-                capacity?.let { "${it.label}${if (spec.tankCapacityLitres == null) " (nominal)" else ""}" },
-            )
+            val capacityDisplay = capacity?.let { cap ->
+                val grossPart = cap.grossValue?.let { g ->
+                    val gNum = if (g % 1.0 == 0.0) g.toInt().toString() else g.toString()
+                    " · $gNum ${cap.unitLabel} gross"
+                } ?: ""
+                val usableTag = if (cap.unit == CapacityUnit.KWh) " usable" else ""
+                val nominalTag = if (spec.tankCapacityLitres == null) " (factory)" else ""
+                "${cap.label}$usableTag$grossPart$nominalTag"
+            }
+            KV("Tank / battery", capacityDisplay)
+            if (capacity?.unit == CapacityUnit.KWh) {
+                val context = LocalContext.current
+                val calibration = remember(v.vin, history.size, capacity.value) {
+                    val prefs = context.getSharedPreferences("session_costs_v1", Context.MODE_PRIVATE)
+                    val root = runCatching {
+                        org.json.JSONObject(prefs.getString(v.vin, null) ?: "{}")
+                    }.getOrElse { org.json.JSONObject() }
+                    val calSessions = history.refuelEvents(maxEvents = 50).mapNotNull { ev ->
+                        if (!ev.isElectric) return@mapNotNull null
+                        val obj = root.optJSONObject(ev.sessionKey)
+                        val manual = obj?.optDouble("actualUnits")?.takeIf { !it.isNaN() && it > 0.0 }
+                        val units = manual ?: ev.integratedKwh ?: return@mapNotNull null
+                        val acOverride = if (obj != null && obj.has("acWasActiveOverride")) obj.optBoolean("acWasActiveOverride") else null
+                        com.bettermyskoda.core.model.CalibrationSession(
+                            deltaPercent = ev.deltaPercent,
+                            toPercent = ev.toPercent,
+                            actualUnits = units,
+                            acWasActive = acOverride ?: ev.acWasActive,
+                            chargeType = ev.chargeType,
+                            isManual = manual != null,
+                        )
+                    }
+                    com.bettermyskoda.core.model.computeBatteryCalibration(calSessions, capacity.value)
+                }
+                val healthDisplay = if (calibration.estimatedUsableKwh != null) {
+                    val estStr = String.format(Locale.ROOT, "~%.1f", calibration.estimatedUsableKwh)
+                    val sohStr = calibration.estimatedSohPercent?.let { " (~${it.roundToInt()}% SoH)" } ?: ""
+                    val grossSuffix = capacity.grossValue?.let { g ->
+                        val gNum = if (g % 1.0 == 0.0) g.toInt().toString() else g.toString()
+                        " · $gNum kWh gross"
+                    } ?: ""
+                    "$estStr / ${capacity.label}$sohStr$grossSuffix · ${calibration.healthSampleCount} charges"
+                } else {
+                    val grossPart = capacity.grossValue?.let { g ->
+                        val gNum = if (g % 1.0 == 0.0) g.toInt().toString() else g.toString()
+                        "$gNum kWh gross · "
+                    } ?: ""
+                    "${grossPart}log 3+ charges with actual kWh"
+                }
+                KV("Battery health (est.)", healthDisplay)
+            }
             KVColour(
                 label = "Colour",
                 value = spec.colour ?: paint?.name?.let { "$it (from image)" },
@@ -1406,21 +1466,25 @@ private fun formatDateTime(epochMs: Long): String =
 private fun RefuelPricePromptDialog(
     event: RefuelEvent,
     currentPrice: Double?,
+    estimatedUnits: Double?,
     currencySymbol: String,
     onDismiss: () -> Unit,
-    onSave: (Double) -> Unit,
+    onSave: (price: Double, actualUnits: Double?) -> Unit,
 ) {
     val unit = if (event.isElectric) "kWh" else "L"
     val kind = if (event.isElectric) "Recharge" else "Refuel"
     var text by remember(currentPrice) {
         mutableStateOf(currentPrice?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "")
     }
-    val parsed = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+    var unitsText by remember(event.sessionKey) { mutableStateOf("") }
+    val parsedPrice = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+    val parsedUnits = unitsText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+    val unitsInvalid = unitsText.isNotBlank() && parsedUnits == null
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("$kind detected (+${event.deltaPercent.roundToInt()}%)") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     "Save the price per 1 $unit ($currencySymbol) for this session (${event.fromPercent.roundToInt()}% → ${event.toPercent.roundToInt()}%).",
                     style = MaterialTheme.typography.bodySmall,
@@ -1434,12 +1498,36 @@ private fun RefuelPricePromptDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                AppOutlinedTextField(
+                    value = unitsText,
+                    onValueChange = { unitsText = it },
+                    label = { Text("Amount charged ($unit, optional)") },
+                    placeholder = {
+                        Text(
+                            estimatedUnits?.let { "Est. ${String.format(Locale.ROOT, "%.1f", it)} $unit" }
+                                ?: "Actual $unit billed",
+                        )
+                    },
+                    supportingText = {
+                        Text(
+                            if (unitsInvalid) {
+                                "Enter a valid number or leave blank for estimate"
+                            } else {
+                                "Leave blank to use estimate, or enter charger's reported $unit"
+                            },
+                        )
+                    },
+                    isError = unitsInvalid,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { parsed?.let(onSave) },
-                enabled = parsed != null,
+                onClick = { parsedPrice?.let { onSave(it, parsedUnits) } },
+                enabled = parsedPrice != null && !unitsInvalid,
             ) {
                 Text("Save")
             }

@@ -51,6 +51,8 @@ class VehicleHistoryStore(
             val engine = state.fuelStatus?.primaryEngine ?: state.fuelStatus?.secondaryEngine
             val mileage = state.odometer?.mileageInKm
             val parking = state.parkingPosition
+            val acState = state.airConditioning?.state?.uppercase()
+            val acActive = acState != null && acState != "OFF" && acState != "INVALID" && acState != "UNKNOWN"
             val snapshot = VehicleSnapshot(
                 ts = nowMs,
                 mileageKm = mileage,
@@ -61,6 +63,9 @@ class VehicleHistoryStore(
                 latitude = parking?.latitude,
                 longitude = parking?.longitude,
                 address = parking?.formattedAddress,
+                acActive = acActive,
+                chargeType = state.charging?.chargeType?.uppercase(),
+                chargePowerKw = state.charging?.chargePowerInKw?.takeIf { it > 0.0 },
             )
             synchronized(this@VehicleHistoryStore) {
                 val all = _history.value.toMutableMap()

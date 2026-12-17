@@ -72,7 +72,10 @@ import com.bettermyskoda.core.common.formatEpochMs
 import com.bettermyskoda.core.data.VehicleRepository
 import com.bettermyskoda.core.model.Account
 import com.bettermyskoda.core.model.CachedVehicle
+import com.bettermyskoda.core.model.BatteryCalibration
+import com.bettermyskoda.core.model.CalibrationSession
 import com.bettermyskoda.core.model.CapacityUnit
+import com.bettermyskoda.core.model.computeBatteryCalibration
 import com.bettermyskoda.core.model.LocalTrip
 import com.bettermyskoda.core.model.RefuelEvent
 import com.bettermyskoda.core.model.VehicleSnapshot
@@ -707,6 +710,26 @@ private fun RefuelCostCard(
         resolveCapacity(modelHint, spec.tankCapacityLitres, burnsFuel, trim = spec.trim, engine = spec.engine)
     }
     val events = remember(history) { history.refuelEvents(maxEvents = 50) }
+    val calibration = remember(events, sessionCosts, capacity) {
+        val calSessions = events.mapNotNull { ev ->
+            if (!ev.isElectric) return@mapNotNull null
+            val entry = sessionCosts[ev.sessionKey]
+            val manual = entry?.actualUnits
+            val units = manual ?: ev.integratedKwh ?: return@mapNotNull null
+            CalibrationSession(
+                deltaPercent = ev.deltaPercent,
+                toPercent = ev.toPercent,
+                actualUnits = units,
+                acWasActive = entry?.acWasActiveOverride ?: ev.acWasActive,
+                chargeType = ev.chargeType,
+                isManual = manual != null,
+            )
+        }
+        computeBatteryCalibration(
+            sessions = calSessions,
+            factoryUsableKwh = capacity?.takeIf { it.unit == CapacityUnit.KWh }?.value,
+        )
+    }
     val consumption = remember(history, capacity) {
         capacity?.let { history.estimatedConsumptionPer100Km(it) }
     }
@@ -727,14 +750,19 @@ private fun RefuelCostCard(
     val cutoff30d = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
     val last30Km = remember(history) { history.distanceSince(cutoff30d) }
     val recent30Events = remember(events) { events.filter { it.ts >= cutoff30d } }
-    // Sum actual 30d spend from per-session overrides (converted with frozen rates), falling back to default price.
-    val (sessionSpend30d, sessionUnits30d) = remember(recent30Events, sessionCosts, capacity, spec.energyPricePerUnit) {
+    // Sum actual 30d spend from per-session overrides (converted with frozen rates), falling back to calibrated/default estimate.
+    val (sessionSpend30d, sessionUnits30d) = remember(recent30Events, sessionCosts, capacity, calibration, spec.energyPricePerUnit) {
         var totalCost = 0.0
         var totalUnits = 0.0
         var anyPriced = false
         for (ev in recent30Events) {
             val entry = sessionCosts[ev.sessionKey]
-            val units = entry?.actualUnits ?: capacity?.value?.let { it * (ev.deltaPercent / 100.0) } ?: continue
+            val per100 = if (ev.isElectric) {
+                calibration.wallKwhPer100For(ev.chargeType) ?: capacity?.value
+            } else {
+                capacity?.value
+            }
+            val units = entry?.actualUnits ?: per100?.let { it * (ev.deltaPercent / 100.0) } ?: continue
             val homeCost = when {
                 entry != null -> units * entry.pricePerUnit * entry.rateToHome
                 spec.energyPricePerUnit != null -> units * spec.energyPricePerUnit!!
@@ -927,7 +955,15 @@ private fun RefuelCostCard(
         }
 
         val unitLabel = if (ev.isElectric) "kWh" else "l"
-        val estimatedUnits = capacity?.value?.let { it * (ev.deltaPercent / 100.0) }
+        val estimatedPer100 = if (ev.isElectric) {
+            calibration.wallKwhPer100For(ev.chargeType) ?: capacity?.value
+        } else {
+            capacity?.value
+        }
+        val estimatedUnits = estimatedPer100?.let { it * (ev.deltaPercent / 100.0) }
+        var acWasActive by remember(ev.sessionKey) {
+            mutableStateOf(existing?.acWasActiveOverride ?: ev.acWasActive)
+        }
         var unitsText by remember(ev.sessionKey) {
             val initial = existing?.actualUnits ?: estimatedUnits
             mutableStateOf(initial?.let { String.format(Locale.ROOT, "%.1f", it) } ?: "")
@@ -1026,6 +1062,31 @@ private fun RefuelCostCard(
                     }
                 }
 
+                if (ev.isElectric) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                "AC / preconditioning was on",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                "Excluded from battery capacity calibration",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = acWasActive,
+                            onCheckedChange = { acWasActive = it },
+                        )
+                    }
+                }
+
                 if (totalLocal != null) {
                     val costLine = if (pickedCurrency == homeCurrency) {
                         "Estimated total: ${homeCurrency.format(totalLocal, 2)}"
@@ -1057,6 +1118,7 @@ private fun RefuelCostCard(
                                             homeCurrencyCode = homeCurrency.code,
                                             rateToHome = rate,
                                             actualUnits = unitsText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 },
+                                            acWasActiveOverride = if (ev.isElectric) acWasActive else null,
                                         ),
                                     )
                                     selectedEvent = null

@@ -22,6 +22,9 @@ data class VehicleSnapshot(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val address: String? = null,
+    val acActive: Boolean = false,
+    val chargeType: String? = null,
+    val chargePowerKw: Double? = null,
 )
 
 data class DailyDistance(val day: LocalDate, val km: Double)
@@ -36,6 +39,10 @@ data class RefuelEvent(
     val kmSincePrevious: Long?,
     val startTs: Long = ts,
     val fromPercent: Double = (toPercent - deltaPercent).coerceAtLeast(0.0),
+    val acWasActive: Boolean = false,
+    val chargeType: String? = null,
+    /** Rough energy integrated from live `chargePowerKw` polls during the session (for cars that report it). */
+    val integratedKwh: Double? = null,
 ) {
     /** Stable key used to attach per-session price & currency overrides. */
     val sessionKey: String
@@ -145,6 +152,9 @@ fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 50): List<RefuelEvent> {
         var toPct: Double,
         val isElectric: Boolean,
         var mileageKm: Long?,
+        var acWasActive: Boolean = false,
+        var chargeType: String? = null,
+        var integratedKwh: Double = 0.0,
     )
 
     val sessions = mutableListOf<Pending>()
@@ -177,10 +187,23 @@ fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 50): List<RefuelEvent> {
 
         if (step != null) {
             val (_, fromPct, toPct, isElectric) = step
+            val dtHours = (cur.ts - prev.ts) / 3_600_000.0
+            val stepPowerKw = when {
+                prev.chargePowerKw != null && cur.chargePowerKw != null -> (prev.chargePowerKw + cur.chargePowerKw) / 2.0
+                else -> cur.chargePowerKw ?: prev.chargePowerKw
+            }
+            val stepKwh = if (isElectric && stepPowerKw != null && stepPowerKw > 0.0 && dtHours in 0.0..1.0) {
+                stepPowerKw * dtHours
+            } else {
+                0.0
+            }
             if (curActive != null && curActive.isElectric == isElectric && sameOdoAsActive) {
                 curActive.endTs = cur.ts
                 curActive.toPct = maxOf(curActive.toPct, toPct)
                 if (cur.mileageKm != null) curActive.mileageKm = cur.mileageKm
+                if (cur.acActive) curActive.acWasActive = true
+                if (cur.chargeType != null) curActive.chargeType = cur.chargeType
+                curActive.integratedKwh += stepKwh
             } else {
                 flushActive()
                 active = Pending(
@@ -190,6 +213,9 @@ fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 50): List<RefuelEvent> {
                     toPct = toPct,
                     isElectric = isElectric,
                     mileageKm = cur.mileageKm ?: prev.mileageKm,
+                    acWasActive = cur.acActive,
+                    chargeType = cur.chargeType ?: prev.chargeType,
+                    integratedKwh = stepKwh,
                 )
             }
         } else {
@@ -223,6 +249,9 @@ fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 50): List<RefuelEvent> {
             kmSincePrevious = kmSince,
             startTs = s.startTs,
             fromPercent = s.fromPct,
+            acWasActive = s.acWasActive,
+            chargeType = s.chargeType,
+            integratedKwh = s.integratedKwh.takeIf { it > 0.5 },
         )
         if (s.mileageKm != null) lastEventMileage = s.mileageKm
     }
