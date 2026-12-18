@@ -722,13 +722,13 @@ private fun CloudSyncCard(
                         onClick = { createLauncher.launch("ourskoda-sync.json") },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Create file")
+                        Text("Create file", maxLines = 1, softWrap = false)
                     }
                     androidx.compose.material3.OutlinedButton(
                         onClick = { openLauncher.launch(arrayOf("application/json", "*/*")) },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Connect existing")
+                        Text("Open file", maxLines = 1, softWrap = false)
                     }
                 }
             } else {
