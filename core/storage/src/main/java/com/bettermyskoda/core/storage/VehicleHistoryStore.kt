@@ -90,6 +90,35 @@ class VehicleHistoryStore(
             }
         }
 
+    /** Merges [incoming] snapshots for [vin] by timestamp (used by cloud file sync). */
+    suspend fun mergeSnapshots(vin: String, incoming: List<VehicleSnapshot>) =
+        withContext(dispatchers.io) {
+            if (incoming.isEmpty()) return@withContext
+            ensureLoaded()
+            synchronized(this@VehicleHistoryStore) {
+                val all = _history.value.toMutableMap()
+                val mergedByTs = LinkedHashMap<Long, VehicleSnapshot>()
+                (all[vin] ?: emptyList()).forEach { mergedByTs[it.ts] = it }
+                incoming.forEach { snap ->
+                    val existing = mergedByTs[snap.ts]
+                    mergedByTs[snap.ts] = if (existing == null) snap else existing.copy(
+                        acActive = existing.acActive || snap.acActive,
+                        chargeType = existing.chargeType ?: snap.chargeType,
+                        chargePowerKw = existing.chargePowerKw ?: snap.chargePowerKw,
+                    )
+                }
+                val sorted = mergedByTs.values.sortedBy { it.ts }
+                val trimmed = if (sorted.size > MAX_ENTRIES_PER_VIN) {
+                    sorted.takeLast(MAX_ENTRIES_PER_VIN)
+                } else {
+                    sorted
+                }
+                all[vin] = trimmed
+                _history.value = all
+                writeAtomically(gson.toJson(HistoryJson(all)))
+            }
+        }
+
     private fun ensureLoaded() {
         if (loaded) return
         synchronized(this) {

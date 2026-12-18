@@ -39,6 +39,9 @@ class AppContainer(context: Context) {
         accountStore, keyStore, cacheStore, settingsStore, apiFactory, historyStore, specStore,
         weatherClient, dispatchers,
     )
+    val cloudSyncManager = com.bettermyskoda.app.sync.CloudSyncManager(context, vehicleRepository).also {
+        vehicleRepository.cloudSyncHook = it
+    }
 
     /**
      * Read lazily on first UI access so background WorkManager process starts never pay

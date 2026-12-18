@@ -25,14 +25,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Garage
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Switch
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import com.bettermyskoda.app.BetterMyskodaApplication
 import com.bettermyskoda.app.sync.SmartAlertManager
 import com.bettermyskoda.app.sync.SmartAlertSettings
 import androidx.compose.material.icons.Icons
@@ -92,6 +96,7 @@ fun SettingsScreen(
 ) {
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(viewModel.snackbar) {
         viewModel.snackbar?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -202,6 +207,12 @@ fun SettingsScreen(
                 }
                 item {
                     SmartAlertsCard(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                item {
+                    CloudSyncCard(
+                        onSnackbar = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
@@ -633,4 +644,250 @@ private fun SmartAlertsCard(
             }
         }
     }
+}
+
+@Composable
+private fun CloudSyncCard(
+    onSnackbar: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val manager = remember(context) {
+        (context.applicationContext as BetterMyskodaApplication).container.cloudSyncManager
+    }
+    val status by manager.status.collectAsState()
+    var showExportPassDialog by remember { mutableStateOf(false) }
+    var showImportPassDialog by remember { mutableStateOf(false) }
+
+    val createLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            val name = manager.connectUri(uri)
+            scope.launch {
+                val res = manager.syncNow()
+                onSnackbar(if (res.success) "Connected $name · ${res.message}" else res.message)
+            }
+        }
+    }
+
+    val openLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val name = manager.connectUri(uri)
+            scope.launch {
+                val res = manager.syncNow()
+                onSnackbar(if (res.success) "Connected $name · ${res.message}" else res.message)
+                if (res.needsPassphraseToImportKeys) {
+                    showImportPassDialog = true
+                }
+            }
+        }
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.CloudSync,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = scheme.primary,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text("Cloud sync", style = MaterialTheme.typography.titleLarge)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Sync history, charging costs, calibration & latest car state via Google Drive, OneDrive, or any cloud folder. Checks cloud first (< 2 min) to save API quota.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(14.dp))
+
+            if (!status.isConnected) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    androidx.compose.material3.Button(
+                        onClick = { createLauncher.launch("ourskoda-sync.json") },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Create file")
+                    }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { openLauncher.launch(arrayOf("application/json", "*/*")) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Connect existing")
+                    }
+                }
+            } else {
+                Text(
+                    status.displayName ?: "ourskoda-sync.json",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                status.lastMessage?.let { msg ->
+                    val timePart = status.lastSyncEpochMs?.let {
+                        " · ${com.bettermyskoda.core.common.formatEpochMs(it, "d MMM HH:mm")}"
+                    } ?: ""
+                    Text(
+                        "$msg$timePart",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Auto-sync", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Check cloud before API calls and push updates automatically",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = status.autoSync,
+                        onCheckedChange = { manager.setAutoSync(it) },
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            scope.launch {
+                                val res = manager.syncNow()
+                                onSnackbar(res.message)
+                                if (res.needsPassphraseToImportKeys) showImportPassDialog = true
+                            }
+                        },
+                        enabled = !status.isSyncing,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(if (status.isSyncing) "Syncing…" else "Sync now")
+                    }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            manager.disconnect()
+                            onSnackbar("Cloud sync disconnected")
+                        },
+                        enabled = !status.isSyncing,
+                    ) {
+                        Text("Disconnect")
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { showExportPassDialog = true },
+                        enabled = !status.isSyncing,
+                    ) {
+                        Text("Backup encrypted keys")
+                    }
+                    if (status.hasEncryptedKeysInFile) {
+                        androidx.compose.material3.TextButton(
+                            onClick = { showImportPassDialog = true },
+                            enabled = !status.isSyncing,
+                        ) {
+                            Text("Import keys")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showExportPassDialog) {
+        PassphraseDialog(
+            title = "Encrypt API keys in sync file",
+            description = "Choose a passphrase to encrypt your Škoda API keys with AES-256-GCM before saving them to the cloud file. Keys are never stored in plaintext.",
+            confirmLabel = "Encrypt & sync",
+            onDismiss = { showExportPassDialog = false },
+            onConfirm = { pass ->
+                showExportPassDialog = false
+                scope.launch {
+                    val res = manager.syncNow(exportPassphrase = pass)
+                    onSnackbar(res.message)
+                }
+            },
+        )
+    }
+
+    if (showImportPassDialog) {
+        PassphraseDialog(
+            title = "Import encrypted API keys",
+            description = "This sync file contains encrypted Škoda API keys. Enter the passphrase to import them, or cancel to stay in read-only cloud viewer mode.",
+            confirmLabel = "Decrypt & import",
+            onDismiss = { showImportPassDialog = false },
+            onConfirm = { pass ->
+                showImportPassDialog = false
+                scope.launch {
+                    val res = manager.syncNow(importPassphrase = pass)
+                    onSnackbar(res.message)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PassphraseDialog(
+    title: String,
+    description: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var pass by remember { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                com.bettermyskoda.core.ui.components.AppOutlinedTextField(
+                    value = pass,
+                    onValueChange = { pass = it },
+                    label = { Text("Passphrase") },
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = { onConfirm(pass) },
+                enabled = pass.length >= 4,
+            ) { Text(confirmLabel) }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }

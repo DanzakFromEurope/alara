@@ -38,6 +38,16 @@ class VehicleCacheStore(
         current + (cached.state.vin to cached)
     }
 
+    /** Stores [cached] only when it is newer than the currently cached state for that VIN. */
+    suspend fun putIfNewer(cached: CachedVehicle) = updateCache { current ->
+        val existing = current[cached.state.vin]
+        if (existing == null || cached.state.fetchedAtEpochMs > existing.state.fetchedAtEpochMs) {
+            current + (cached.state.vin to cached)
+        } else {
+            current
+        }
+    }
+
     suspend fun remove(vin: String) = updateCache { current ->
         current - vin
     }

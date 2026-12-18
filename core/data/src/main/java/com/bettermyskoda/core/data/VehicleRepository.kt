@@ -56,6 +56,14 @@ import kotlinx.coroutines.CancellationException
  * are recorded on the account ([Account.quota]); [refreshVehicle] refuses to call the
  * API while the key's quota is exhausted and returns the cached state instead.
  */
+/** Optional cloud-sync hook wired by the app module (Google Drive / OneDrive via SAF). */
+interface CloudSyncHook {
+    /** Pulls & merges from cloud; returns the cached vehicle if its age is within [maxAgeMs]. */
+    suspend fun pullBeforeRefresh(vin: String, maxAgeMs: Long): CachedVehicle?
+    /** Pushes updated local state to cloud after a fresh API fetch. */
+    suspend fun pushAfterRefresh(vin: String)
+}
+
 class VehicleRepository(
     private val accountStore: AccountStore,
     private val keyStore: SecureKeyStore,
@@ -68,6 +76,9 @@ class VehicleRepository(
     private val dispatchers: AppDispatchers,
     private val rangeIsochroneClient: RangeIsochroneClient = RangeIsochroneClient(),
 ) {
+
+    /** Optional cloud-file sync hook (Google Drive / OneDrive via SAF). */
+    @Volatile var cloudSyncHook: CloudSyncHook? = null
 
     val accounts: Flow<List<Account>> = accountStore.accounts
 
@@ -207,12 +218,47 @@ class VehicleRepository(
         }
 
     /**
-     * Quota-aware refresh of one vehicle: fresh state when allowed, otherwise the
-     * cached state with the reason.
+     * Quota-aware refresh of one vehicle: checks cloud sync first if within [cloudFreshnessMs]
+     * (unless [forceApi] is true), handles read-only cloud-synced vehicles without an API key,
+     * otherwise fetches fresh state from Škoda's API and pushes to cloud.
      */
-    suspend fun refreshVehicle(account: Account, rawVin: String): RefreshOutcome =
+    suspend fun refreshVehicle(
+        account: Account,
+        rawVin: String,
+        forceApi: Boolean = false,
+        cloudFreshnessMs: Long = 2L * 60 * 1000L,
+    ): RefreshOutcome =
         withContext(dispatchers.io) {
             val vin = VinValidator.normalize(rawVin)
+            val hasApiKey = keyStore.getApiKey(account.id) != null
+
+            // Read-only cloud-synced vehicle (no local API key): pull latest state from shared cloud file.
+            if (!hasApiKey) {
+                val fromCloud = runCatching {
+                    cloudSyncHook?.pullBeforeRefresh(vin, Long.MAX_VALUE)
+                }.getOrNull()
+                val best = fromCloud ?: cacheStore.cache.first()[vin]
+                return@withContext if (best != null) {
+                    RefreshOutcome.Fresh(best)
+                } else {
+                    RefreshOutcome.Error(
+                        vin,
+                        ApiException(401, ProblemTypes.API_KEY_EXPIRED, "Read-only car — waiting for cloud sync data"),
+                        null,
+                    )
+                }
+            }
+
+            // Cloud-first freshness check: if another device fetched this VIN recently, skip Škoda API.
+            if (!forceApi) {
+                val freshFromCloud = runCatching {
+                    cloudSyncHook?.pullBeforeRefresh(vin, cloudFreshnessMs)
+                }.getOrNull()
+                if (freshFromCloud != null) {
+                    return@withContext RefreshOutcome.Fresh(freshFromCloud)
+                }
+            }
+
             val cached = cacheStore.cache.first()[vin]
             // Quota is per API key (account) — and a key covers exactly one VIN.
             val quota = accounts.first().find { it.id == account.id }?.quota
@@ -224,6 +270,7 @@ class VehicleRepository(
                 // No API endpoint for trips/statistics — record a local snapshot so the
                 // "driving data" view can compute per-day distances.
                 historyStore.record(vin, state)
+                runCatching { cloudSyncHook?.pushAfterRefresh(vin) }
                 RefreshOutcome.Fresh(CachedVehicle(state))
             } catch (e: ApiException) {
                 // A 429 carries the exhausted quota in its headers — record it so we
@@ -414,6 +461,84 @@ class VehicleRepository(
         accountStore.removeAccount(accountId)
         apiByAccount.keys.removeIf { it.startsWith("$accountId|") }
         vins.forEach { cacheStore.remove(it) }
+    }
+
+    /** Snapshot of all cached vehicles for cloud file sync. */
+    suspend fun allCachedVehicles(): Map<String, CachedVehicle> = cacheStore.cache.first()
+
+    /** Snapshot of all owner-entered specs for cloud file sync. */
+    fun allSpecs(): Map<String, VehicleSpec> = specStore.specs.value
+
+    /** Snapshot of all local history for cloud file sync. */
+    fun allHistorySnapshot(): Map<String, List<com.bettermyskoda.core.model.VehicleSnapshot>> =
+        historyStore.history.value
+
+    /** Returns `vin -> apiKey` for accounts with a local API key (used ONLY for passphrase-encrypted export). */
+    suspend fun exportApiKeysByVin(): Map<String, String> = withContext(dispatchers.io) {
+        val out = LinkedHashMap<String, String>()
+        accounts.first().forEach { acc ->
+            val key = keyStore.getApiKey(acc.id) ?: return@forEach
+            acc.vehicleVins.forEach { vin -> out[vin] = key }
+        }
+        out
+    }
+
+    /** Merges cloud-synced vehicles, history, specs, and optional decrypted API keys into local storage. */
+    suspend fun mergeCloudData(
+        cachedVehicles: Map<String, CachedVehicle>,
+        history: Map<String, List<com.bettermyskoda.core.model.VehicleSnapshot>>,
+        specs: Map<String, VehicleSpec>,
+        labelsByVin: Map<String, String>,
+        decryptedApiKeysByVin: Map<String, String> = emptyMap(),
+    ) = withContext(dispatchers.io) {
+        cachedVehicles.values.forEach { cacheStore.putIfNewer(it) }
+        history.forEach { (vin, snaps) -> historyStore.mergeSnapshots(vin, snaps) }
+        specs.forEach { (vin, spec) ->
+            if (!spec.isEmpty && specStore.specs.value[vin] == null) {
+                specStore.update(vin, spec)
+            }
+        }
+        val existingAccounts = accounts.first()
+        val existingVins = existingAccounts.flatMap { it.vehicleVins }.toSet()
+
+        // Import decrypted API keys into existing or new accounts.
+        decryptedApiKeysByVin.forEach { (vin, apiKey) ->
+            val existingAcc = existingAccounts.firstOrNull { vin in it.vehicleVins }
+            if (existingAcc != null) {
+                if (keyStore.getApiKey(existingAcc.id) == null) {
+                    keyStore.saveApiKey(existingAcc.id, apiKey)
+                }
+            } else {
+                val id = UUID.randomUUID().toString()
+                val label = labelsByVin[vin] ?: cachedVehicles[vin]?.state?.name ?: vin
+                keyStore.saveApiKey(id, apiKey)
+                accountStore.addAccount(
+                    Account(
+                        id = id,
+                        label = label,
+                        vehicleVins = listOf(vin),
+                        createdAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+
+        // Read-only viewer mode: create a keyless account entry for any cloud VIN not yet in local Garage.
+        val updatedVins = accounts.first().flatMap { it.vehicleVins }.toSet()
+        cachedVehicles.keys.forEach { vin ->
+            if (vin !in updatedVins && vin !in existingVins) {
+                val id = UUID.randomUUID().toString()
+                val baseLabel = labelsByVin[vin] ?: cachedVehicles[vin]?.state?.name ?: vin
+                accountStore.addAccount(
+                    Account(
+                        id = id,
+                        label = "$baseLabel (Cloud)",
+                        vehicleVins = listOf(vin),
+                        createdAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
     }
 
     sealed interface RefreshOutcome {
