@@ -1,5 +1,6 @@
 package com.bettermyskoda.core.ui.components
 
+import android.graphics.Paint as AndroidPaint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -23,23 +24,31 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bettermyskoda.core.model.ChargeCurvePoint
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.roundToInt
 
 /**
- * Charging curve for one session: battery level as a filled line, power as a second line on its
- * own scale. Power is solid when the car reported it and dashed when we derived it from the level
- * slope, and the legend says which, so an estimate never reads as a measurement.
+ * Charging curve for one session: battery level as a filled line against the left axis in percent,
+ * power as a second line against the right axis in [powerLabel]. Power is solid when the car
+ * reported it and dashed when we derived it from the level slope, and the legend says which, so an
+ * estimate never reads as a measurement.
  */
 @Composable
 fun ChargeCurveChart(
     points: List<ChargeCurvePoint>,
     modifier: Modifier = Modifier,
     levelLabel: String = "Battery %",
+    levelUnit: String = "%",
     powerLabel: String = "kW",
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -63,35 +72,106 @@ fun ChargeCurveChart(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp)
-                .height(120.dp),
+                .height(170.dp),
         ) {
             if (points.size < 2) return@Canvas
             val startTs = points.first().ts
-            val spanMs = (points.last().ts - startTs).coerceAtLeast(1L)
+            val endTs = points.last().ts
+            val spanMs = (endTs - startTs).coerceAtLeast(1L)
+
+            // Left axis: level in percent, on round ten-percent bounds so the ticks read cleanly.
             val levels = points.map { it.levelPercent }
-            val lowLevel = (levels.minOrNull() ?: 0.0) - LEVEL_PADDING_PERCENT
-            val highLevel = (levels.maxOrNull() ?: 100.0) + LEVEL_PADDING_PERCENT
+            val dataMin = levels.minOrNull() ?: 0.0
+            val dataMax = levels.maxOrNull() ?: 100.0
+            var lowLevel = (floor((dataMin - LEVEL_PADDING_PERCENT) / LEVEL_STEP) * LEVEL_STEP)
+                .coerceAtLeast(0.0)
+            var highLevel = (ceil((dataMax + LEVEL_PADDING_PERCENT) / LEVEL_STEP) * LEVEL_STEP)
+                .coerceAtMost(100.0)
+            if (highLevel - lowLevel < MIN_LEVEL_SPAN) {
+                highLevel = (lowLevel + MIN_LEVEL_SPAN).coerceAtMost(100.0)
+                lowLevel = (highLevel - MIN_LEVEL_SPAN).coerceAtLeast(0.0)
+            }
             val levelSpan = (highLevel - lowLevel).coerceAtLeast(1.0)
-            val maxPower = (points.mapNotNull { it.powerKw }.maxOrNull() ?: 0.0)
-                .coerceAtLeast(MIN_POWER_SCALE_KW) * POWER_HEADROOM
 
-            val topPad = 6.dp.toPx()
-            val bottomPad = 6.dp.toPx()
-            val usableHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+            // Right axis: power, scaled to a round ceiling above the largest reading.
+            val maxReading = points.mapNotNull { it.powerKw }.maxOrNull() ?: 0.0
+            val maxPower = niceCeil(maxReading.coerceAtLeast(MIN_POWER_SCALE_KW))
 
-            fun xOf(ts: Long): Float = ((ts - startTs).toFloat() / spanMs.toFloat()) * size.width
+            val leftAxisWidth = 32.dp.toPx()
+            val rightAxisWidth = if (hasPower) 44.dp.toPx() else 8.dp.toPx()
+            val topPad = 10.dp.toPx()
+            val bottomAxisHeight = 20.dp.toPx()
+            val plotLeft = leftAxisWidth
+            val plotRight = size.width - rightAxisWidth
+            val plotTop = topPad
+            val plotBottom = size.height - bottomAxisHeight
+            val plotWidth = (plotRight - plotLeft).coerceAtLeast(1f)
+            val plotHeight = (plotBottom - plotTop).coerceAtLeast(1f)
+
+            fun xOf(ts: Long): Float = plotLeft + ((ts - startTs).toFloat() / spanMs.toFloat()) * plotWidth
             fun yOfLevel(level: Double): Float =
-                size.height - bottomPad - (((level - lowLevel) / levelSpan).toFloat() * usableHeight)
-            fun yOfPower(kw: Double): Float =
-                size.height - bottomPad - ((kw / maxPower).toFloat() * usableHeight)
+                plotBottom - (((level - lowLevel) / levelSpan).toFloat() * plotHeight)
+            fun yOfPower(kw: Double): Float = plotBottom - ((kw / maxPower).toFloat() * plotHeight)
 
-            repeat(GRID_LINES - 1) { index ->
-                val y = topPad + usableHeight * (index + 1) / GRID_LINES
-                drawLine(
-                    color = scheme.outlineVariant.copy(alpha = 0.45f),
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = 1.dp.toPx(),
+            val labelPaint = AndroidPaint().apply {
+                isAntiAlias = true
+                color = scheme.onSurfaceVariant.toArgb()
+                textSize = 9.sp.toPx()
+            }
+            fun label(text: String, x: Float, y: Float, align: AndroidPaint.Align) {
+                labelPaint.textAlign = align
+                drawContext.canvas.nativeCanvas.drawText(text, x, y, labelPaint)
+            }
+            val gridColor = scheme.outlineVariant.copy(alpha = 0.45f)
+            val axisColor = scheme.outlineVariant.copy(alpha = 0.9f)
+
+            // Horizontal gridlines and left axis labels at each level tick.
+            val levelTicks = listOf(lowLevel, (lowLevel + highLevel) / 2.0, highLevel)
+            levelTicks.forEach { tick ->
+                val y = yOfLevel(tick)
+                drawLine(gridColor, Offset(plotLeft, y), Offset(plotRight, y), strokeWidth = 1.dp.toPx())
+                label(
+                    "${tick.roundToInt()}$levelUnit",
+                    plotLeft - 4.dp.toPx(),
+                    y + labelPaint.textSize / 3,
+                    AndroidPaint.Align.RIGHT,
+                )
+            }
+
+            // Right axis labels for power, unit on the top tick only.
+            if (hasPower) {
+                val powerTicks = listOf(0.0, maxPower / 2.0, maxPower)
+                powerTicks.forEachIndexed { index, tick ->
+                    val y = yOfPower(tick)
+                    if (index > 0) {
+                        drawLine(gridColor, Offset(plotLeft, y), Offset(plotRight, y), strokeWidth = 1.dp.toPx())
+                    }
+                    val text = if (index == powerTicks.lastIndex) {
+                        "${formatAxisNumber(tick)} $powerLabel"
+                    } else {
+                        formatAxisNumber(tick)
+                    }
+                    label(text, plotRight + 4.dp.toPx(), y + labelPaint.textSize / 3, AndroidPaint.Align.LEFT)
+                }
+            }
+
+            // Axes and time ticks along the bottom.
+            drawLine(axisColor, Offset(plotLeft, plotTop), Offset(plotLeft, plotBottom), strokeWidth = 1.dp.toPx())
+            drawLine(axisColor, Offset(plotLeft, plotBottom), Offset(plotRight, plotBottom), strokeWidth = 1.dp.toPx())
+            val timeTicks = listOf(startTs, startTs + spanMs / 2, endTs)
+            timeTicks.forEachIndexed { index, ts ->
+                val x = xOf(ts)
+                drawLine(axisColor, Offset(x, plotBottom), Offset(x, plotBottom + 3.dp.toPx()), strokeWidth = 1.dp.toPx())
+                val align = when (index) {
+                    0 -> AndroidPaint.Align.LEFT
+                    timeTicks.lastIndex -> AndroidPaint.Align.RIGHT
+                    else -> AndroidPaint.Align.CENTER
+                }
+                label(
+                    TIME_FORMAT.format(Instant.ofEpochMilli(ts)),
+                    x,
+                    size.height - 4.dp.toPx(),
+                    align,
                 )
             }
 
@@ -102,14 +182,14 @@ fun ChargeCurveChart(
                 val y = yOfLevel(point.levelPercent)
                 if (index == 0) {
                     levelLine.moveTo(x, y)
-                    levelFill.moveTo(x, size.height - bottomPad)
+                    levelFill.moveTo(x, plotBottom)
                     levelFill.lineTo(x, y)
                 } else {
                     levelLine.lineTo(x, y)
                     levelFill.lineTo(x, y)
                 }
             }
-            levelFill.lineTo(xOf(points.last().ts), size.height - bottomPad)
+            levelFill.lineTo(xOf(endTs), plotBottom)
             levelFill.close()
             drawPath(
                 path = levelFill,
@@ -166,23 +246,6 @@ fun ChargeCurveChart(
                 }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = points.firstOrNull()?.ts?.let { TIME_FORMAT.format(Instant.ofEpochMilli(it)) } ?: "",
-                style = MaterialTheme.typography.labelSmall,
-                color = scheme.onSurfaceVariant,
-                fontSize = 10.sp,
-            )
-            Text(
-                text = points.lastOrNull()?.ts?.let { TIME_FORMAT.format(Instant.ofEpochMilli(it)) } ?: "",
-                style = MaterialTheme.typography.labelSmall,
-                color = scheme.onSurfaceVariant,
-                fontSize = 10.sp,
-            )
-        }
     }
 }
 
@@ -202,10 +265,33 @@ private fun LegendDot(color: androidx.compose.ui.graphics.Color, label: String) 
     }
 }
 
+/** Rounds up to a 1/2/5 x 10^n ceiling so axis ticks land on readable numbers. */
+private fun niceCeil(value: Double): Double {
+    if (value <= 0.0) return 1.0
+    val base = Math.pow(10.0, floor(log10(value)))
+    val normalized = value / base
+    val nice = when {
+        normalized <= 1.0 -> 1.0
+        normalized <= 2.0 -> 2.0
+        normalized <= 5.0 -> 5.0
+        else -> 10.0
+    }
+    return nice * base
+}
+
+private fun formatAxisNumber(value: Double): String {
+    val rounded = value.roundToInt()
+    return if (value == rounded.toDouble()) {
+        rounded.toString()
+    } else {
+        String.format(java.util.Locale.ROOT, "%.1f", value)
+    }
+}
+
 private val TIME_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 
-private const val LEVEL_PADDING_PERCENT = 4.0
+private const val LEVEL_PADDING_PERCENT = 2.0
+private const val LEVEL_STEP = 10.0
+private const val MIN_LEVEL_SPAN = 20.0
 private const val MIN_POWER_SCALE_KW = 2.0
-private const val POWER_HEADROOM = 1.15
-private const val GRID_LINES = 3
