@@ -967,7 +967,7 @@ private fun RefuelCostCard(
         }
         var unitsText by remember(ev.sessionKey) {
             val initial = existing?.actualUnits ?: estimatedUnits
-            mutableStateOf(initial?.let { String.format(Locale.ROOT, "%.1f", it) } ?: "")
+            mutableStateOf(initial?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "")
         }
         val effectiveUnits = unitsText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: estimatedUnits
         val parsedPrice = priceText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
