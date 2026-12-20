@@ -45,7 +45,12 @@ class VehicleHistoryStore(
         history.map { it[vin].orEmpty() }
 
     /** Appends a snapshot; skips writes when nothing changed within [minIntervalMs]. */
-    suspend fun record(vin: String, state: VehicleState, nowMs: Long = System.currentTimeMillis()) =
+    suspend fun record(
+        vin: String,
+        state: VehicleState,
+        nowMs: Long = System.currentTimeMillis(),
+        outsideTempC: Double? = null,
+    ) =
         withContext(dispatchers.io) {
             ensureLoaded()
             val engine = state.fuelStatus?.primaryEngine ?: state.fuelStatus?.secondaryEngine
@@ -66,6 +71,7 @@ class VehicleHistoryStore(
                 acActive = acActive,
                 chargeType = state.charging?.chargeType?.uppercase(),
                 chargePowerKw = state.charging?.chargePowerInKw?.takeIf { it > 0.0 },
+                outsideTempC = outsideTempC,
             )
             synchronized(this@VehicleHistoryStore) {
                 val all = _history.value.toMutableMap()

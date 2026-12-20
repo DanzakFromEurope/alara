@@ -25,6 +25,7 @@ data class VehicleSnapshot(
     val acActive: Boolean = false,
     val chargeType: String? = null,
     val chargePowerKw: Double? = null,
+    val outsideTempC: Double? = null,
 )
 
 data class DailyDistance(val day: LocalDate, val km: Double)
@@ -43,6 +44,8 @@ data class RefuelEvent(
     val chargeType: String? = null,
     /** Rough energy integrated from live `chargePowerKw` polls during the session (for cars that report it). */
     val integratedKwh: Double? = null,
+    /** Average outside temperature (°C) observed during this session, if recorded. */
+    val avgOutsideTempC: Double? = null,
 ) {
     /** Stable key used to attach per-session price & currency overrides. */
     val sessionKey: String
@@ -155,6 +158,8 @@ fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 50): List<RefuelEvent> {
         var acWasActive: Boolean = false,
         var chargeType: String? = null,
         var integratedKwh: Double = 0.0,
+        var tempSum: Double = 0.0,
+        var tempCount: Int = 0,
     )
 
     val sessions = mutableListOf<Pending>()
@@ -204,8 +209,10 @@ fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 50): List<RefuelEvent> {
                 if (cur.acActive) curActive.acWasActive = true
                 if (cur.chargeType != null) curActive.chargeType = cur.chargeType
                 curActive.integratedKwh += stepKwh
+                cur.outsideTempC?.let { curActive.tempSum += it; curActive.tempCount += 1 }
             } else {
                 flushActive()
+                val initTemp = cur.outsideTempC ?: prev.outsideTempC
                 active = Pending(
                     startTs = prev.ts,
                     endTs = cur.ts,
@@ -216,6 +223,8 @@ fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 50): List<RefuelEvent> {
                     acWasActive = cur.acActive,
                     chargeType = cur.chargeType ?: prev.chargeType,
                     integratedKwh = stepKwh,
+                    tempSum = initTemp ?: 0.0,
+                    tempCount = if (initTemp != null) 1 else 0,
                 )
             }
         } else {
@@ -252,6 +261,7 @@ fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 50): List<RefuelEvent> {
             acWasActive = s.acWasActive,
             chargeType = s.chargeType,
             integratedKwh = s.integratedKwh.takeIf { it > 0.5 },
+            avgOutsideTempC = if (s.tempCount > 0) s.tempSum / s.tempCount else null,
         )
         if (s.mileageKm != null) lastEventMileage = s.mileageKm
     }

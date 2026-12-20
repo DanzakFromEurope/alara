@@ -269,7 +269,12 @@ class VehicleRepository(
                 val state = fetchVehicle(account, vin)
                 // No API endpoint for trips/statistics — record a local snapshot so the
                 // "driving data" view can compute per-day distances.
-                historyStore.record(vin, state)
+                val outsideTemp = state.parkingPosition?.let { p ->
+                    if (p.latitude != null && p.longitude != null) {
+                        runCatching { weatherClient.currentTemperatureCelsius(p.latitude!!, p.longitude!!) }.getOrNull()
+                    } else null
+                }
+                historyStore.record(vin, state, outsideTempC = outsideTemp)
                 runCatching { cloudSyncHook?.pushAfterRefresh(vin) }
                 RefreshOutcome.Fresh(CachedVehicle(state))
             } catch (e: ApiException) {

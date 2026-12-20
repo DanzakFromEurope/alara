@@ -1110,6 +1110,7 @@ private fun CarDetailsBottomSheet(
                             acWasActive = acOverride ?: ev.acWasActive,
                             chargeType = ev.chargeType,
                             isManual = manual != null,
+                            outsideTempC = ev.avgOutsideTempC,
                         )
                     }
                     com.bettermyskoda.core.model.computeBatteryCalibration(calSessions, capacity.value)

@@ -12,6 +12,8 @@ data class CalibrationSession(
     val chargeType: String? = null,
     /** True for owner-entered billed kWh; false for auto-integrated live `chargePowerKw` telemetry. */
     val isManual: Boolean = true,
+    /** Average outside temperature (°C) during the session, used to adjust charging efficiency. */
+    val outsideTempC: Double? = null,
 )
 
 /**
@@ -38,13 +40,38 @@ data class BatteryCalibration(
     }
 }
 
-private const val AC_EFFICIENCY = 0.89
-private const val DC_EFFICIENCY = 0.95
+private const val DEFAULT_AC_EFFICIENCY = 0.85
+private const val DEFAULT_DC_EFFICIENCY = 0.94
 private const val MIN_WALL_DELTA_PCT = 25.0
 private const val MIN_HEALTH_DELTA_PCT = 30.0
 private const val MAX_HEALTH_TO_PCT = 99.0
 private const val MIN_WALL_SAMPLES = 2
 private const val MIN_HEALTH_SAMPLES = 3
+
+/**
+ * Temperature-adjusted wall-to-battery charging efficiency.
+ * Cold batteries have higher internal resistance and slower AC/DC efficiency;
+ * warm weather (~15 °C+) approaches optimal onboard charger efficiency.
+ */
+fun chargingEfficiency(chargeType: String?, outsideTempC: Double?): Double {
+    val isDc = chargeType?.uppercase() == "DC"
+    val t = outsideTempC ?: return if (isDc) DEFAULT_DC_EFFICIENCY else DEFAULT_AC_EFFICIENCY
+    return if (isDc) {
+        when {
+            t >= 15.0 -> 0.95
+            t >= 5.0 -> 0.93 + (t - 5.0) / 10.0 * 0.02
+            t >= -5.0 -> 0.90 + (t + 5.0) / 10.0 * 0.03
+            else -> 0.89
+        }
+    } else {
+        when {
+            t >= 15.0 -> 0.88
+            t >= 5.0 -> 0.85 + (t - 5.0) / 10.0 * 0.03
+            t >= -5.0 -> 0.81 + (t + 5.0) / 10.0 * 0.04
+            else -> 0.80
+        }
+    }
+}
 
 /** Computes calibrated wall-kWh/100% and estimated battery health from clean sessions. */
 fun computeBatteryCalibration(
@@ -73,18 +100,23 @@ fun computeBatteryCalibration(
     val cleanHealth = cleanWall.filter {
         it.deltaPercent >= MIN_HEALTH_DELTA_PCT && it.toPercent < MAX_HEALTH_TO_PCT
     }
-    val estUsable = if (cleanHealth.size >= MIN_HEALTH_SAMPLES) {
+    val rawEstUsable = if (cleanHealth.size >= MIN_HEALTH_SAMPLES) {
         weightedMedian(
             cleanHealth.map { s ->
-                val eff = if (s.chargeType?.uppercase() == "DC") DC_EFFICIENCY else AC_EFFICIENCY
+                val eff = chargingEfficiency(s.chargeType, s.outsideTempC)
                 ((s.actualUnits * eff) / (s.deltaPercent / 100.0)) to weightFor(s)
             },
         )
     } else {
         null
     }
+    val estUsable = if (rawEstUsable != null && factoryUsableKwh != null && factoryUsableKwh > 0.0) {
+        rawEstUsable.coerceAtMost(factoryUsableKwh)
+    } else {
+        rawEstUsable
+    }
     val estSoh = if (estUsable != null && factoryUsableKwh != null && factoryUsableKwh > 0.0) {
-        ((estUsable / factoryUsableKwh) * 100.0).coerceIn(40.0, 105.0)
+        ((estUsable / factoryUsableKwh) * 100.0).coerceIn(40.0, 100.0)
     } else {
         null
     }

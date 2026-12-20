@@ -723,6 +723,7 @@ private fun RefuelCostCard(
                 acWasActive = entry?.acWasActiveOverride ?: ev.acWasActive,
                 chargeType = ev.chargeType,
                 isManual = manual != null,
+                outsideTempC = ev.avgOutsideTempC,
             )
         }
         computeBatteryCalibration(
@@ -1184,13 +1185,13 @@ private fun RefuelEventRow(
         costEntry != null && estUnits != null -> {
             val localTotal = estUnits * costEntry.pricePerUnit
             if (costEntry.currency == homeCurrency) {
-                homeCurrency.format(localTotal, 0)
+                homeCurrency.format(localTotal, 2)
             } else {
                 val homeTotal = localTotal * costEntry.rateToHome
-                "${costEntry.currency.format(localTotal, 0)} (${homeCurrency.format(homeTotal, 0)})"
+                "${costEntry.currency.format(localTotal, 2)} (${homeCurrency.format(homeTotal, 2)})"
             }
         }
-        defaultPrice != null && estUnits != null -> homeCurrency.format(estUnits * defaultPrice, 0)
+        defaultPrice != null && estUnits != null -> homeCurrency.format(estUnits * defaultPrice, 2)
         else -> null
     }
     Row(
