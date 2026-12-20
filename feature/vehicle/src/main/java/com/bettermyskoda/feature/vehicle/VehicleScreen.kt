@@ -53,6 +53,7 @@ import com.bettermyskoda.core.ui.components.AppOutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
 import com.bettermyskoda.core.model.RefuelEvent
 import com.bettermyskoda.core.model.refuelEvents
+import com.bettermyskoda.core.model.recentChargePowerKw
 import java.util.Locale
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -340,7 +341,7 @@ fun VehicleScreen(
                         item { FuelSection(it, fuelCapacity, state.spec.energyPricePerUnit) }
                     }
                     v.charging?.let {
-                        item { ChargingSection(it, evCapacity, state.spec.energyPricePerUnit) }
+                        item { ChargingSection(it, evCapacity, state.spec.energyPricePerUnit, state.history) }
                     }
                     v.airConditioning?.let { item { AcSection(it, state.outsideTemperatureCelsius) } }
                     v.auxiliaryHeating?.let { item { AuxHeatingSection(it, state.outsideTemperatureCelsius) } }
@@ -934,6 +935,7 @@ private fun ChargingSection(
     c: com.bettermyskoda.core.model.ChargingSection,
     capacity: VehicleCapacity?,
     energyPricePerUnit: Double?,
+    history: List<com.bettermyskoda.core.model.VehicleSnapshot>,
 ) {
     SectionCard("Charging", Icons.Default.EvStation, c.capturedAtEpochMs) {
         ChargingProgressGauge(charging = c)
@@ -950,17 +952,35 @@ private fun ChargingSection(
         Spacer(Modifier.height(8.dp))
         val isCharging = c.state?.equals("CHARGING", ignoreCase = true) == true
         val distUnit = LocalDistanceUnit.current
-        val kwhToTarget = if (currentSoc != null && capacity != null && capacity.unit == CapacityUnit.KWh && targetSoc > currentSoc) {
-            (targetSoc - currentSoc) / 100.0 * capacity.value
+        val capacityKwh = capacity?.takeIf { it.unit == CapacityUnit.KWh }?.value
+        val kwhToTarget = if (currentSoc != null && capacityKwh != null && targetSoc > currentSoc) {
+            (targetSoc - currentSoc) / 100.0 * capacityKwh
         } else null
+        // Measured from our own snapshots first: a car that reports nothing still gets a figure
+        // once we have watched its battery level climb for a few polls.
+        val slopePowerKw = remember(history.size, capacityKwh, isCharging) {
+            if (!isCharging) {
+                null
+            } else {
+                history.recentChargePowerKw(
+                    capacityKwh = capacityKwh,
+                    windowMs = SLOPE_WINDOW_MS,
+                    nowMs = System.currentTimeMillis(),
+                )
+            }
+        }
         val estimatedPowerKw = if (c.chargePowerInKw == null && isCharging && kwhToTarget != null) {
             c.remainingTimeToFullInMinutes?.takeIf { it > 0 }?.let { mins ->
                 (kwhToTarget / (mins / 60.0)).takeIf { it in 0.5..350.0 }
             }
         } else null
+        val reportedPowerKw = c.chargePowerInKw?.takeIf { it > 0.0 }
         when {
-            c.chargePowerInKw != null -> KV("Power", String.format(Locale.ROOT, "%.1f kW", c.chargePowerInKw))
+            reportedPowerKw != null -> KV("Power", String.format(Locale.ROOT, "%.1f kW", reportedPowerKw))
+            slopePowerKw != null -> KV("Power (est.)", "~${String.format(Locale.ROOT, "%.1f", slopePowerKw)} kW")
             estimatedPowerKw != null -> KV("Power (est.)", "~${String.format(Locale.ROOT, "%.1f", estimatedPowerKw)} kW")
+            // Idle car: keep showing the reported figure, usually 0.
+            c.chargePowerInKw != null -> KV("Power", String.format(Locale.ROOT, "%.1f kW", c.chargePowerInKw))
         }
         KV("Rate", c.chargingRateInKmPerHour?.takeIf { isCharging }?.let { distUnit.formatRate(it) })
         if (isCharging) {
@@ -1538,3 +1558,6 @@ private fun RefuelPricePromptDialog(
         },
     )
 }
+
+/** How far back the snapshot-slope power estimate looks for a charging trend. */
+private const val SLOPE_WINDOW_MS = 45 * 60 * 1000L

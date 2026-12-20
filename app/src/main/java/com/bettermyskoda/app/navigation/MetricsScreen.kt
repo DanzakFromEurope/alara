@@ -82,6 +82,7 @@ import com.bettermyskoda.core.model.VehicleSnapshot
 import com.bettermyskoda.core.model.VehicleSpec
 import com.bettermyskoda.core.model.VehicleState
 import com.bettermyskoda.core.model.burnsFuel
+import com.bettermyskoda.core.model.chargeCurve
 import com.bettermyskoda.core.model.dailyDistances
 import com.bettermyskoda.core.model.distanceSince
 import com.bettermyskoda.core.model.estimatedConsumptionPer100Km
@@ -89,6 +90,7 @@ import com.bettermyskoda.core.model.refuelEvents
 import com.bettermyskoda.core.model.resolveCapacity
 import com.bettermyskoda.core.model.tripJournal
 import com.bettermyskoda.core.ui.components.CardNote
+import com.bettermyskoda.core.ui.components.ChargeCurveChart
 import com.bettermyskoda.core.ui.components.Footnote
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.HeroPanel
@@ -1016,6 +1018,27 @@ private fun RefuelCostCard(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Since previous", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                         Text(distUnit.formatDistance(since), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    }
+                }
+
+                if (ev.isElectric) {
+                    val curve = remember(ev.sessionKey, history, capacity) {
+                        history.chargeCurve(
+                            fromTs = ev.startTs,
+                            toTs = ev.ts,
+                            capacityKwh = capacity?.takeIf { it.unit == CapacityUnit.KWh }?.value,
+                        )
+                    }
+                    if (curve.size >= 2) {
+                        Hairline()
+                        MicroLabel("Charging curve")
+                        ChargeCurveChart(points = curve)
+                        if (curve.any { it.powerEstimated }) {
+                            CardNote(
+                                "Power estimated as an average from the battery level change between our own " +
+                                    "snapshots — this car doesn't report charging power.",
+                            )
+                        }
                     }
                 }
 
