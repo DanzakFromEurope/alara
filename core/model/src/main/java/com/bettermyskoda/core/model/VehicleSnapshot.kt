@@ -212,9 +212,13 @@ fun List<VehicleSnapshot>.refuelEvents(maxEvents: Int = 50): List<RefuelEvent> {
                 cur.outsideTempC?.let { curActive.tempSum += it; curActive.tempCount += 1 }
             } else {
                 flushActive()
+                val sameOdoAsPrev = prev.mileageKm == null || cur.mileageKm == null ||
+                    kotlin.math.abs(cur.mileageKm - prev.mileageKm) <= 1L
+                val recentPrev = (cur.ts - prev.ts) <= 30L * 60 * 1000
+                val anchorStartTs = if (sameOdoAsPrev && recentPrev) prev.ts else cur.ts
                 val initTemp = cur.outsideTempC ?: prev.outsideTempC
                 active = Pending(
-                    startTs = prev.ts,
+                    startTs = anchorStartTs,
                     endTs = cur.ts,
                     fromPct = fromPct,
                     toPct = toPct,
