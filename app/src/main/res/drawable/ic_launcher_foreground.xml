@@ -12,69 +12,71 @@
         <!-- Hood Line & Raised Center Powerdome -->
         <path
             android:pathData="M 21.0,34.8 L 24.2,36.2 L 42.2,35.5 L 44.6,33.6 L 63.4,33.6 L 65.8,35.5 L 83.8,36.2 L 87.0,34.8"
-            android:strokeAlpha="0.55"
-            android:strokeColor="#FF78FAAE"
+            android:strokeAlpha="0.78"
+            android:strokeColor="#FF2A4B73"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:strokeWidth="1.3" />
         <path
             android:pathData="M 44.6,33.6 Q 45.5,39.5 46.8,45.8 M 63.4,33.6 Q 62.5,39.5 61.2,45.8"
-            android:strokeAlpha="0.55"
-            android:strokeColor="#FF78FAAE"
+            android:strokeAlpha="0.78"
+            android:strokeColor="#FF2A4B73"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:strokeWidth="1.15" />
 
-        <!-- Upper Mint Headlight Eyebrows -->
+        <!-- Upper Headlight Eyebrows -->
         <path
-            android:fillColor="#FF78FAAE"
+            android:fillAlpha="0.95"
+            android:fillColor="#FF355E8C"
             android:pathData="M 15.5,43.2 L 29.8,46.9 L 29.1,48.2 L 14.8,44.3 Z" />
         <path
-            android:fillColor="#FF78FAAE"
+            android:fillAlpha="0.95"
+            android:fillColor="#FF355E8C"
             android:pathData="M 92.5,43.2 L 78.2,46.9 L 78.9,48.2 L 93.2,44.3 Z" />
 
         <!-- 9 Grille Slats -->
         <path
             android:pathData="M 36.6,54.5 L 37.4,58.3 M 40.8,54.3 L 41.4,58.5 M 45.1,54.2 L 45.5,58.6 M 49.6,54.2 L 49.7,58.7 M 54.0,54.2 L 54.0,58.7 M 58.4,54.2 L 58.3,58.7 M 62.9,54.2 L 62.5,58.6 M 67.2,54.3 L 66.6,58.5 M 71.4,54.5 L 70.6,58.3"
-            android:strokeAlpha="0.45"
-            android:strokeColor="#FF78FAAE"
+            android:strokeAlpha="0.68"
+            android:strokeColor="#FF2A4B73"
             android:strokeLineCap="round"
             android:strokeWidth="1.35" />
 
         <!-- Lower Corner Air-Curtain Brackets -->
         <path
             android:fillAlpha="0.9"
-            android:fillColor="#FF78FAAE"
+            android:fillColor="#FF355E8C"
             android:pathData="M 15.5,57.6 L 28.0,60.9 L 27.7,61.5 L 17.5,60.0 L 16.0,71.0 L 14.6,70.4 Z" />
         <path
             android:fillAlpha="0.9"
-            android:fillColor="#FF78FAAE"
+            android:fillColor="#FF355E8C"
             android:pathData="M 92.5,57.6 L 80.0,60.9 L 80.3,61.5 L 90.5,60.0 L 92.0,71.0 L 93.4,70.4 Z" />
 
         <!-- Lower Chin / Splitter Bar -->
         <path
             android:fillAlpha="0.88"
-            android:fillColor="#FF78FAAE"
+            android:fillColor="#FF355E8C"
             android:pathData="M 17.3,72.7 L 28.5,75.6 L 79.5,75.6 L 90.7,72.7 L 91.1,73.3 L 79.9,77.4 L 28.1,77.4 L 16.9,73.3 Z" />
 
-        <!-- Primary White Grille & Connected Headlight L-Wings -->
+        <!-- Primary Grille & Connected Headlight L-Wings -->
         <path
             android:pathData="M 32.0,48.7 L 44.8,49.1 L 48.2,50.8 L 59.8,50.8 L 63.2,49.1 L 76.0,48.7 L 79.5,53.2 L 75.5,60.2 Q 74.4,61.6 71.9,61.6 L 36.1,61.6 Q 33.6,61.6 32.5,60.2 L 28.5,53.2 Z"
-            android:strokeColor="#FFFFFFFF"
+            android:strokeColor="#FF72C8FA"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:strokeWidth="2.1" />
         <path
-            android:fillColor="#FFFFFFFF"
+            android:fillColor="#FF72C8FA"
             android:pathData="M 28.5,53.2 L 16.1,51.3 L 14.3,52.2 L 13.9,45.4 L 14.8,45.4 L 16.6,49.8 L 28.9,52.0 Z"
-            android:strokeColor="#FFFFFFFF"
+            android:strokeColor="#FF72C8FA"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:strokeWidth="1.2" />
         <path
-            android:fillColor="#FFFFFFFF"
+            android:fillColor="#FF72C8FA"
             android:pathData="M 79.5,53.2 L 91.9,51.3 L 93.7,52.2 L 94.1,45.4 L 93.2,45.4 L 91.4,49.8 L 79.1,52.0 Z"
-            android:strokeColor="#FFFFFFFF"
+            android:strokeColor="#FF72C8FA"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:strokeWidth="1.2" />
