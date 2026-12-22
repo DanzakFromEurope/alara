@@ -337,10 +337,10 @@ private val ThemeMode.label: String
 private val ThemeMode.subtitle: String
     get() = when (this) {
         ThemeMode.System -> "Follows device light / dark (RS)"
-        ThemeMode.ItalyBlue -> "Light · Italy Blue & Moon White"
-        ThemeMode.MambaLime -> "Dark · Mamba Lime & Obsidian"
-        ThemeMode.Light -> "Light · classic mint & forest"
-        ThemeMode.Dark -> "Dark · deep emerald cockpit"
+        ThemeMode.ItalyBlue -> "Light · Race Blue & Moon White"
+        ThemeMode.MambaLime -> "Dark · Mamba Green & Black Magic"
+        ThemeMode.Light -> "Light · Electric Green & Moon White"
+        ThemeMode.Dark -> "Dark · Electric Green & Emerald Green"
     }
 
 private val ThemeMode.swatchBg: Color
