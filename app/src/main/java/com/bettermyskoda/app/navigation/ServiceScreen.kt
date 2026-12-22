@@ -190,7 +190,11 @@ fun ServiceScreen(
                                 Stat("Open issues", "$openProblems", null),
                                 Stat(
                                     "Spent",
-                                    String.format(Locale.ROOT, "%.2f", totalSpent),
+                                    if (totalSpent % 1.0 == 0.0) {
+                                        String.format(Locale.ROOT, "%.0f", totalSpent)
+                                    } else {
+                                        String.format(Locale.ROOT, "%.2f", totalSpent)
+                                    },
                                     homeCurrency.symbol,
                                 ),
                             ),
@@ -462,7 +466,7 @@ private fun AddServiceEntrySheet(
                     AppOutlinedTextField(
                         value = cost,
                         onValueChange = { s -> cost = s.filter { it.isDigit() || it == '.' || it == ',' } },
-                        label = { Text("Cost (optional)") },
+                        label = { Text("Cost (${LocalAppCurrency.current.symbol}, optional)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
@@ -528,16 +532,13 @@ private fun ScrollHintRow(
     content: @Composable () -> Unit,
 ) {
     val scrollState = rememberScrollState()
-    var viewportWidth by remember { mutableStateOf(0) }
-    var contentWidth by remember { mutableStateOf(0) }
     val fadeWidthPx = with(LocalDensity.current) { 24.dp.toPx() }
     Box(
         modifier
             .fillMaxWidth()
-            .onGloballyPositioned { viewportWidth = it.size.width }
             .drawWithContent {
                 drawContent()
-                if (scrollState.value > 0) {
+                if (scrollState.canScrollBackward) {
                     drawRect(
                         brush = Brush.horizontalGradient(
                             listOf(fadeColor, Color.Transparent),
@@ -548,7 +549,7 @@ private fun ScrollHintRow(
                         size = Size(fadeWidthPx, size.height),
                     )
                 }
-                if (contentWidth > viewportWidth && scrollState.value < contentWidth - viewportWidth) {
+                if (scrollState.canScrollForward) {
                     drawRect(
                         brush = Brush.horizontalGradient(
                             listOf(Color.Transparent, fadeColor),
@@ -565,7 +566,6 @@ private fun ScrollHintRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(scrollState)
-                .onGloballyPositioned { contentWidth = it.size.width }
                 .padding(horizontal = horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
