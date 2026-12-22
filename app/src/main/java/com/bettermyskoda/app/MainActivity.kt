@@ -50,10 +50,10 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = AppCurrency.EUR)
             val darkTheme = when (themeMode) {
                 ThemeMode.System -> isSystemInDarkTheme()
-                ThemeMode.Light -> false
-                ThemeMode.Dark -> true
+                ThemeMode.Light, ThemeMode.ItalyBlue -> false
+                ThemeMode.Dark, ThemeMode.MambaLime -> true
             }
-            BetterMyskodaTheme(darkTheme = darkTheme) {
+            BetterMyskodaTheme(themeMode = themeMode) {
                 // An in-app override can disagree with the system, so the window chrome —
                 // status bar icons and the window background the insets expose — follows
                 // the app theme rather than the device setting.

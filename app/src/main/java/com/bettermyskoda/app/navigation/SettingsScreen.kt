@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import android.Manifest
@@ -234,8 +236,7 @@ fun SettingsScreen(
     }
 }
 
-/** System / light / dark switch. Applied app-wide the moment it is tapped. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** App theme selector (System, MB Light, MB Dark, Mamba Lime, Italy Blue). */
 @Composable
 private fun AppearanceCard(
     mode: ThemeMode,
@@ -262,33 +263,64 @@ private fun AppearanceCard(
             }
             Spacer(Modifier.height(12.dp))
             Hairline()
-            Spacer(Modifier.height(14.dp))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                ThemeMode.entries.forEachIndexed { index, entry ->
-                    SegmentedButton(
-                        selected = mode == entry,
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemeMode.entries.forEach { entry ->
+                    val selected = mode == entry
+                    androidx.compose.material3.Surface(
                         onClick = { onSelect(entry) },
-                        shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = scheme.primaryContainer,
-                            activeContentColor = scheme.onPrimaryContainer,
-                            activeBorderColor = Color.Transparent,
-                            inactiveContainerColor = Color.Transparent,
-                            inactiveContentColor = scheme.onSurface,
-                            inactiveBorderColor = scheme.outlineVariant,
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (selected) scheme.primaryContainer else Color.Transparent,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.8f),
                         ),
-                        label = { Text(entry.label) },
-                    )
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            // Dual-tone theme swatch (canvas + hero accent)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                androidx.compose.foundation.layout.Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .background(entry.swatchBg, androidx.compose.foundation.shape.CircleShape)
+                                        .border(1.dp, scheme.outlineVariant, androidx.compose.foundation.shape.CircleShape),
+                                )
+                                androidx.compose.foundation.layout.Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .background(entry.swatchAccent, androidx.compose.foundation.shape.CircleShape),
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    entry.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                                )
+                                Text(
+                                    entry.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (selected) scheme.onPrimaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
+                                )
+                            }
+                            if (selected) {
+                                Text(
+                                    "Active",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            CardNote(
-                if (mode == ThemeMode.System) {
-                    "Following the device setting."
-                } else {
-                    "Always ${mode.label.lowercase()}, even when the device switches."
-                },
-            )
         }
     }
 }
@@ -296,8 +328,37 @@ private fun AppearanceCard(
 private val ThemeMode.label: String
     get() = when (this) {
         ThemeMode.System -> "System"
-        ThemeMode.Light -> "Light"
-        ThemeMode.Dark -> "Dark"
+        ThemeMode.Light -> "MB Light"
+        ThemeMode.Dark -> "MB Dark"
+        ThemeMode.MambaLime -> "Mamba Lime"
+        ThemeMode.ItalyBlue -> "Italy Blue"
+    }
+
+private val ThemeMode.subtitle: String
+    get() = when (this) {
+        ThemeMode.System -> "Follows device light / dark (MB)"
+        ThemeMode.Light -> "Light · classic mint & forest"
+        ThemeMode.Dark -> "Dark · deep emerald cockpit"
+        ThemeMode.MambaLime -> "Dark · obsidian & Mamba Lime"
+        ThemeMode.ItalyBlue -> "Light · moon white & Italy Blue"
+    }
+
+private val ThemeMode.swatchBg: Color
+    get() = when (this) {
+        ThemeMode.System -> Color(0xFF94A3B8)
+        ThemeMode.Light -> Color(0xFFF6F9F7)
+        ThemeMode.Dark -> Color(0xFF0E1A16)
+        ThemeMode.MambaLime -> Color(0xFF121417)
+        ThemeMode.ItalyBlue -> Color(0xFFF5F7F9)
+    }
+
+private val ThemeMode.swatchAccent: Color
+    get() = when (this) {
+        ThemeMode.System -> Color(0xFF0E3A2F)
+        ThemeMode.Light -> Color(0xFF78FAAE)
+        ThemeMode.Dark -> Color(0xFF78FAAE)
+        ThemeMode.MambaLime -> Color(0xFFA3E635)
+        ThemeMode.ItalyBlue -> Color(0xFF6CC4F0)
     }
 
 @OptIn(ExperimentalMaterial3Api::class)
