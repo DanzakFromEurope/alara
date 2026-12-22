@@ -563,20 +563,29 @@ private fun VehicleHero(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    accountLabel?.takeIf { it.isNotBlank() }?.let { eyebrow ->
+                    val userLabel = accountLabel?.takeIf { it.isNotBlank() }
+                    val modelName = vehicle?.name?.takeIf { it.isNotBlank() }
+                    val eyebrow = if (userLabel != null && modelName != null && !modelName.equals(userLabel, ignoreCase = true)) {
+                        modelName
+                    } else {
+                        null
+                    }
+                    eyebrow?.let { sub ->
                         Text(
-                            text = eyebrow.uppercase(),
+                            text = sub.uppercase(),
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onPrimaryContainer.copy(alpha = 0.72f),
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Text(
-                        text = vehicle?.name ?: vehicle?.vin ?: "OurSkoda",
+                        text = userLabel ?: modelName ?: vehicle?.vin ?: "My Car",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                         color = scheme.onPrimaryContainer,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 lockState?.let { (label, isAlert) ->
