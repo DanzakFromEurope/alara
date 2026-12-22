@@ -60,6 +60,32 @@ object SessionCostStore {
         return current
     }
 
+    /**
+     * Looks up a saved cost entry by exact [sessionKey] first, then falls back to any entry
+     * with the same fuel/ev suffix whose timestamp falls near the session window (recovers
+     * entries saved before start-time anchoring refinements).
+     */
+    fun findForEvent(
+        entries: Map<String, SessionCostEntry>,
+        sessionKey: String,
+        startTs: Long,
+        endTs: Long,
+        isElectric: Boolean,
+    ): SessionCostEntry? {
+        entries[sessionKey]?.let { return it }
+        val suffix = if (isElectric) "_ev" else "_fuel"
+        val windowStart = startTs - 4L * 60 * 60 * 1000
+        return entries.entries
+            .asSequence()
+            .filter { it.key.endsWith(suffix) }
+            .mapNotNull { (k, v) ->
+                val ts = k.substringBefore('_').toLongOrNull() ?: return@mapNotNull null
+                if (ts in windowStart..endTs) kotlin.math.abs(ts - startTs) to v else null
+            }
+            .minByOrNull { it.first }
+            ?.second
+    }
+
     private fun persist(context: Context, vin: String, map: Map<String, SessionCostEntry>) {
         val root = JSONObject()
         map.forEach { (k, v) ->

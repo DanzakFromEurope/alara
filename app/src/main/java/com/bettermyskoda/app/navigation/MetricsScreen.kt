@@ -718,7 +718,7 @@ private fun RefuelCostCard(
     val calibration = remember(events, sessionCosts, capacity) {
         val calSessions = events.mapNotNull { ev ->
             if (!ev.isElectric) return@mapNotNull null
-            val entry = sessionCosts[ev.sessionKey]
+            val entry = SessionCostStore.findForEvent(sessionCosts, ev.sessionKey, ev.startTs, ev.ts, ev.isElectric)
             val manual = entry?.actualUnits
             val units = manual ?: ev.integratedKwh ?: return@mapNotNull null
             CalibrationSession(
@@ -762,7 +762,7 @@ private fun RefuelCostCard(
         var totalUnits = 0.0
         var anyPriced = false
         for (ev in recent30Events) {
-            val entry = sessionCosts[ev.sessionKey]
+            val entry = SessionCostStore.findForEvent(sessionCosts, ev.sessionKey, ev.startTs, ev.ts, ev.isElectric)
             val per100 = if (ev.isElectric) {
                 calibration.wallKwhPer100For(ev.chargeType) ?: capacity?.value
             } else {
@@ -933,7 +933,7 @@ private fun RefuelCostCard(
 
     // Clickable session detail & travel currency cost sheet
     selectedEvent?.let { ev ->
-        val existing = sessionCosts[ev.sessionKey]
+        val existing = SessionCostStore.findForEvent(sessionCosts, ev.sessionKey, ev.startTs, ev.ts, ev.isElectric)
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var pickedCurrency by remember(ev.sessionKey) {
             mutableStateOf(existing?.currency ?: homeCurrency)

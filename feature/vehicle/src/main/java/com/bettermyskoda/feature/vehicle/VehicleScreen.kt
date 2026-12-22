@@ -1128,7 +1128,23 @@ private fun CarDetailsBottomSheet(
                     }.getOrElse { org.json.JSONObject() }
                     val calSessions = history.refuelEvents(maxEvents = 50).mapNotNull { ev ->
                         if (!ev.isElectric) return@mapNotNull null
-                        val obj = root.optJSONObject(ev.sessionKey)
+                        val suffix = "_ev"
+                        val obj = root.optJSONObject(ev.sessionKey) ?: run {
+                            val windowStart = ev.startTs - 4L * 60 * 60 * 1000
+                            var best: Pair<Long, org.json.JSONObject>? = null
+                            val keys = root.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                if (!k.endsWith(suffix)) continue
+                                val ts = k.substringBefore('_').toLongOrNull() ?: continue
+                                if (ts in windowStart..ev.ts) {
+                                    val dist = kotlin.math.abs(ts - ev.startTs)
+                                    val candidate = root.optJSONObject(k) ?: continue
+                                    if (best == null || dist < best.first) best = dist to candidate
+                                }
+                            }
+                            best?.second
+                        }
                         val manual = obj?.optDouble("actualUnits")?.takeIf { !it.isNaN() && it > 0.0 }
                         val units = manual ?: ev.integratedKwh ?: return@mapNotNull null
                         val acOverride = if (obj != null && obj.has("acWasActiveOverride")) obj.optBoolean("acWasActiveOverride") else null
