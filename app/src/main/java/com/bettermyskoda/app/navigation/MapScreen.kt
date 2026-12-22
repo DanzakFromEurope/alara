@@ -73,13 +73,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.drawable.DrawableCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -601,9 +610,17 @@ private fun OsmMap(
 ) {
     val context = LocalContext.current
     // Follows the app-wide theme choice, not the raw device setting.
-    val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val pinIcon = remember(context) { context.getDrawable(R.drawable.map_pin) }
-    val historyPinIcon = remember(context) { context.getDrawable(R.drawable.map_pin_history) }
+    val colorScheme = MaterialTheme.colorScheme
+    val darkTheme = colorScheme.background.luminance() < 0.5f
+    val pinBodyArgb = colorScheme.primaryContainer.toArgb()
+    val pinGlyphArgb = if (darkTheme) colorScheme.primary.toArgb() else colorScheme.onPrimaryContainer.toArgb()
+    val primaryArgb = colorScheme.primary.toArgb()
+    val pinIcon = remember(context, pinBodyArgb, pinGlyphArgb) {
+        buildThemedCarPin(context, pinBodyArgb, pinGlyphArgb)
+    }
+    val historyPinIcon = remember(context, pinBodyArgb, pinGlyphArgb) {
+        buildThemedHistoryPin(context, pinBodyArgb, pinGlyphArgb)
+    }
     val favoritePinIcon = remember(context) { context.getDrawable(R.drawable.map_pin_favorite) }
     val mapView = remember {
         MapView(context).apply {
@@ -665,12 +682,12 @@ private fun OsmMap(
         factory = { mapView },
         update = { map ->
             val pin = markers[0] ?: Marker(map).apply {
-                icon = pinIcon
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                 setOnMarkerClickListener { _, _ -> true }
                 markers[0] = this
                 map.overlays.add(this)
             }
+            pin.icon = pinIcon
             pin.position = point
             pin.title = label
             pin.setEnabled(markerVisible)
@@ -681,8 +698,8 @@ private fun OsmMap(
 
             // Update road-aware range polygons (or fallback circle) when toggled/loaded.
             val rangeSig = when {
-                rangePolygons != null -> "road:${rangePolygons.oneWayKm}:${rangePolygons.oneWay.size}:${darkTheme}"
-                fallbackRangeKm != null -> "circle:${fallbackRangeKm.roundToInt()}:${darkTheme}"
+                rangePolygons != null -> "road:${rangePolygons.oneWayKm}:${rangePolygons.oneWay.size}:${darkTheme}:$primaryArgb"
+                fallbackRangeKm != null -> "circle:${fallbackRangeKm.roundToInt()}:${darkTheme}:$primaryArgb"
                 else -> null
             }
             if (rangeSig != lastRangeSignature) {
@@ -690,10 +707,10 @@ private fun OsmMap(
                 rangeOverlays.forEach { map.overlays.remove(it) }
                 rangeOverlays.clear()
 
-                val outerStroke = if (darkTheme) android.graphics.Color.argb(230, 120, 250, 174) else android.graphics.Color.argb(230, 14, 58, 47)
-                val outerFill = if (darkTheme) android.graphics.Color.argb(68, 120, 250, 174) else android.graphics.Color.argb(72, 14, 58, 47)
-                val innerStroke = if (darkTheme) android.graphics.Color.argb(215, 120, 250, 174) else android.graphics.Color.argb(210, 14, 58, 47)
-                val innerFill = if (darkTheme) android.graphics.Color.argb(104, 120, 250, 174) else android.graphics.Color.argb(96, 14, 58, 47)
+                val outerStroke = ColorUtils.setAlphaComponent(primaryArgb, 230)
+                val outerFill = ColorUtils.setAlphaComponent(primaryArgb, 68)
+                val innerStroke = ColorUtils.setAlphaComponent(primaryArgb, 215)
+                val innerFill = ColorUtils.setAlphaComponent(primaryArgb, 100)
 
                 var fitPoints: List<GeoPoint>? = null
                 if (rangePolygons != null && rangePolygons.oneWay.size >= 3) {
@@ -739,7 +756,7 @@ private fun OsmMap(
             }
 
             // Render past parking stop pins, saved favorite place pins, and any long-press dropped pin.
-            val extraSig = "h:${historyStops.size}:${historyStops.firstOrNull()?.ts}|f:${savedPlaces.map { it.id }.joinToString(",")}|d:$droppedPin"
+            val extraSig = "h:${historyStops.size}:${historyStops.firstOrNull()?.ts}|f:${savedPlaces.map { it.id }.joinToString(",")}|d:$droppedPin|t:$pinBodyArgb:$pinGlyphArgb"
             if (extraSig != lastExtraSig) {
                 lastExtraSig = extraSig
                 extraMarkers.forEach { map.overlays.remove(it) }
@@ -833,10 +850,10 @@ private fun LocationCard(
                 Icon(
                     AppIcons.LocationOn,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(26.dp),
                     tint = MaterialTheme.colorScheme.primary,
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1)
                     if (!model.isNullOrBlank()) {
@@ -1064,4 +1081,90 @@ private fun PlacesBottomSheet(
             }
         }
     }
+}
+
+private fun buildThemedCarPin(
+    context: Context,
+    bodyArgb: Int,
+    glyphArgb: Int,
+): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val w = (46f * density).roundToInt().coerceAtLeast(1)
+    val h = (58f * density).roundToInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val sx = w / 46f
+    val sy = h / 58f
+    canvas.scale(sx, sy)
+
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    // Soft ground shadow at pin tip
+    paint.style = Paint.Style.FILL
+    paint.color = 0x24000000
+    canvas.drawOval(14f, 50.8f, 32f, 57.2f, paint)
+
+    // Crisp white outer teardrop border
+    val outerPath = Path().apply {
+        moveTo(23f, 54f)
+        cubicTo(23f, 54f, 42f, 34.5f, 42f, 21.5f)
+        arcTo(4f, 2.5f, 42f, 40.5f, 0f, -180f, false)
+        cubicTo(4f, 34.5f, 23f, 54f, 23f, 54f)
+        close()
+    }
+    paint.color = android.graphics.Color.WHITE
+    canvas.drawPath(outerPath, paint)
+
+    // Theme-colored teardrop body
+    val innerPath = Path().apply {
+        moveTo(23f, 50.5f)
+        cubicTo(23f, 50.5f, 39.2f, 33.2f, 39.2f, 21.5f)
+        arcTo(6.8f, 5.3f, 39.2f, 37.7f, 0f, -180f, false)
+        cubicTo(6.8f, 33.2f, 23f, 50.5f, 23f, 50.5f)
+        close()
+    }
+    paint.color = bodyArgb
+    canvas.drawPath(innerPath, paint)
+
+    // Subtle accent inner ring
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 1.2f
+    paint.color = ColorUtils.setAlphaComponent(glyphArgb, 90)
+    canvas.drawCircle(23f, 21.5f, 12.5f, paint)
+
+    // Custom automotive car icon centered in the teardrop head
+    val carDrawable = ContextCompat.getDrawable(
+        context,
+        com.bettermyskoda.core.ui.R.drawable.ic_nav_car,
+    )?.mutate()
+    if (carDrawable != null) {
+        DrawableCompat.setTint(carDrawable, glyphArgb)
+        carDrawable.setBounds(13, 11, 33, 31)
+        carDrawable.draw(canvas)
+    }
+
+    return BitmapDrawable(context.resources, bitmap)
+}
+
+private fun buildThemedHistoryPin(
+    context: Context,
+    bodyArgb: Int,
+    glyphArgb: Int,
+): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val size = (24f * density).roundToInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val s = size / 24f
+    canvas.scale(s, s)
+
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    paint.color = android.graphics.Color.WHITE
+    canvas.drawCircle(12f, 12f, 9f, paint)
+    paint.color = bodyArgb
+    canvas.drawCircle(12f, 12f, 6.5f, paint)
+    paint.color = glyphArgb
+    canvas.drawCircle(12f, 12f, 2.8f, paint)
+
+    return BitmapDrawable(context.resources, bitmap)
 }
