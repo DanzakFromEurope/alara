@@ -14,6 +14,8 @@ data class CalibrationSession(
     val isManual: Boolean = true,
     /** Average outside temperature (°C) during the session, used to adjust charging efficiency. */
     val outsideTempC: Double? = null,
+    /** Session end timestamp (epoch ms), used for recency weighting and calibration reset. */
+    val ts: Long = 0L,
 )
 
 /**
@@ -73,18 +75,31 @@ fun chargingEfficiency(chargeType: String?, outsideTempC: Double?): Double {
     }
 }
 
-/** Computes calibrated wall-kWh/100% and estimated battery health from clean sessions. */
+/** Computes calibrated wall-kWh/100% and estimated battery health from clean sessions (up to 50, recency-weighted). */
 fun computeBatteryCalibration(
     sessions: List<CalibrationSession>,
     factoryUsableKwh: Double?,
+    nowMs: Long = System.currentTimeMillis(),
+    resetAfterEpochMs: Long = 0L,
 ): BatteryCalibration {
     val cleanWall = sessions.filter {
-        !it.acWasActive && it.actualUnits > 0.0 && it.deltaPercent >= MIN_WALL_DELTA_PCT
+        !it.acWasActive &&
+            it.actualUnits > 0.0 &&
+            it.deltaPercent >= MIN_WALL_DELTA_PCT &&
+            (resetAfterEpochMs <= 0L || it.ts <= 0L || it.ts >= resetAfterEpochMs)
     }
     if (cleanWall.isEmpty()) return BatteryCalibration()
 
-    fun weightFor(s: CalibrationSession): Double =
-        s.deltaPercent * if (s.isManual) 1.0 else 0.4
+    fun weightFor(s: CalibrationSession): Double {
+        val manualFactor = if (s.isManual) 1.0 else 0.4
+        val recencyFactor = if (s.ts > 0L && nowMs > s.ts) {
+            val ageDays = (nowMs - s.ts) / (24.0 * 60.0 * 60.0 * 1000.0)
+            Math.pow(0.5, ageDays / 90.0).coerceAtLeast(0.15)
+        } else {
+            1.0
+        }
+        return s.deltaPercent * manualFactor * recencyFactor
+    }
 
     fun weightedWall(list: List<CalibrationSession>): Double? {
         if (list.size < MIN_WALL_SAMPLES) return null

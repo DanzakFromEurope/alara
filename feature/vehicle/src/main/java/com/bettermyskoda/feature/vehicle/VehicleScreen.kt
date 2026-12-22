@@ -1121,8 +1121,11 @@ private fun CarDetailsBottomSheet(
             KV("Tank / battery", capacityDisplay)
             if (capacity?.unit == CapacityUnit.KWh) {
                 val context = LocalContext.current
-                val calibration = remember(v.vin, history.size, capacity.value) {
+                var calResetVersion by remember(v.vin) { mutableStateOf(0) }
+                var confirmResetCal by remember { mutableStateOf(false) }
+                val calibration = remember(v.vin, history.size, capacity.value, calResetVersion) {
                     val prefs = context.getSharedPreferences("session_costs_v1", Context.MODE_PRIVATE)
+                    val calResetMs = prefs.getLong("cal_reset_${v.vin}", 0L)
                     val root = runCatching {
                         org.json.JSONObject(prefs.getString(v.vin, null) ?: "{}")
                     }.getOrElse { org.json.JSONObject() }
@@ -1157,9 +1160,14 @@ private fun CarDetailsBottomSheet(
                             chargeType = ev.chargeType,
                             isManual = manual != null,
                             outsideTempC = ev.avgOutsideTempC,
+                            ts = ev.ts,
                         )
                     }
-                    com.bettermyskoda.core.model.computeBatteryCalibration(calSessions, capacity.value)
+                    com.bettermyskoda.core.model.computeBatteryCalibration(
+                        sessions = calSessions,
+                        factoryUsableKwh = capacity.value,
+                        resetAfterEpochMs = calResetMs,
+                    )
                 }
                 val healthDisplay = if (calibration.estimatedUsableKwh != null) {
                     val estStr = String.format(Locale.ROOT, "~%.1f", calibration.estimatedUsableKwh)
@@ -1177,6 +1185,42 @@ private fun CarDetailsBottomSheet(
                     "${grossPart}${calibration.healthSampleCount}/3 clean charges (≥25%, <99%)"
                 }
                 KV("Battery health (est.)", healthDisplay)
+                if (calibration.wallSampleCount > 0 || calibration.healthSampleCount > 0) {
+                    TextButton(
+                        onClick = { confirmResetCal = true },
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                    ) {
+                        Text(
+                            "Reset battery calibration",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (confirmResetCal) {
+                    AlertDialog(
+                        onDismissRequest = { confirmResetCal = false },
+                        title = { Text("Reset battery calibration?") },
+                        text = {
+                            Text("Future battery health and kWh estimates will only use charges after today. Your charging history and saved costs won't be deleted.")
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    confirmResetCal = false
+                                    context.getSharedPreferences("session_costs_v1", Context.MODE_PRIVATE)
+                                        .edit()
+                                        .putLong("cal_reset_${v.vin}", System.currentTimeMillis())
+                                        .apply()
+                                    calResetVersion += 1
+                                },
+                            ) { Text("Reset") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmResetCal = false }) { Text("Cancel") }
+                        },
+                    )
+                }
             }
             KVColour(
                 label = "Colour",

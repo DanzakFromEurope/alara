@@ -729,11 +729,15 @@ private fun RefuelCostCard(
                 chargeType = ev.chargeType,
                 isManual = manual != null,
                 outsideTempC = ev.avgOutsideTempC,
+                ts = ev.ts,
             )
         }
+        val calResetMs = context.getSharedPreferences("session_costs_v1", android.content.Context.MODE_PRIVATE)
+            .getLong("cal_reset_$vin", 0L)
         computeBatteryCalibration(
             sessions = calSessions,
             factoryUsableKwh = capacity?.takeIf { it.unit == CapacityUnit.KWh }?.value,
+            resetAfterEpochMs = calResetMs,
         )
     }
     val consumption = remember(history, capacity) {
