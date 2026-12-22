@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +38,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.TextButton
 import com.bettermyskoda.core.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -53,15 +55,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.content.Context
 import com.bettermyskoda.core.common.formatEpochMs
 import com.bettermyskoda.core.data.VehicleRepository
 import com.bettermyskoda.core.ui.components.CardNote
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.MicroLabel
+import com.bettermyskoda.core.ui.theme.LocalAppCurrency
 import com.bettermyskoda.core.ui.theme.LocalDistanceUnit
 import com.bettermyskoda.core.ui.components.ScrollToTopButton
 import com.bettermyskoda.core.ui.components.Stat
@@ -70,7 +82,6 @@ import com.bettermyskoda.core.ui.components.StatusPill
 import com.bettermyskoda.core.ui.components.StatusTone
 import kotlinx.coroutines.launch
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /**
  * Per-vehicle maintenance, technical inspection, repair, and problem logbook.
@@ -83,18 +94,29 @@ fun ServiceScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val homeCurrency = LocalAppCurrency.current
     val accounts by repository.accounts.collectAsState(initial = emptyList())
     val selectedVin by repository.lastVehicleVin.collectAsState(initial = null)
     val cached by remember(selectedVin) {
         if (selectedVin != null) repository.cachedVehicle(selectedVin!!) else kotlinx.coroutines.flow.flowOf(null)
     }.collectAsState(initial = null)
 
+    val prefs = remember { context.getSharedPreferences("service_log_ui", Context.MODE_PRIVATE) }
     var allEntries by remember { mutableStateOf<List<ServiceEntry>>(emptyList()) }
     var selectedCategory by remember { mutableStateOf<ServiceCategory?>(null) }
     var showAddSheet by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<ServiceEntry?>(null) }
+
+    fun setFilter(category: ServiceCategory?) {
+        selectedCategory = category
+        prefs.edit().putString("filter_category", category?.name).apply()
+    }
 
     LaunchedEffect(Unit) {
         allEntries = ServiceLogStore.loadAll(context)
+        selectedCategory = prefs.getString("filter_category", null)?.let {
+            runCatching { ServiceCategory.valueOf(it) }.getOrNull()
+        }
     }
 
     val vin = selectedVin
@@ -114,6 +136,10 @@ fun ServiceScreen(
     val totalSpent = remember(carEntries) {
         carEntries.mapNotNull { it.cost }.sum()
     }
+    val lastEntryMileage = remember(carEntries) {
+        carEntries.mapNotNull { it.mileageKm }.firstOrNull()
+    }
+    val defaultMileage = listOfNotNull(currentMileage, lastEntryMileage).maxOrNull()
 
     val listState = rememberLazyListState()
     Scaffold(contentWindowInsets = WindowInsets.statusBars) { padding ->
@@ -162,29 +188,30 @@ fun ServiceScreen(
                             stats = listOf(
                                 Stat("Entries", "${carEntries.size}", null),
                                 Stat("Open issues", "$openProblems", null),
-                                Stat("Spent", "${totalSpent.roundToInt()}", null),
+                                Stat(
+                                    "Spent",
+                                    String.format(Locale.ROOT, "%.2f", totalSpent),
+                                    homeCurrency.symbol,
+                                ),
                             ),
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
 
                     item(key = "filters") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ScrollHintRow(
+                            fadeColor = MaterialTheme.colorScheme.background,
+                            horizontalPadding = 16.dp,
                         ) {
                             FilterChip(
                                 selected = selectedCategory == null,
-                                onClick = { selectedCategory = null },
+                                onClick = { setFilter(null) },
                                 label = { Text("All") },
                             )
                             ServiceCategory.entries.forEach { cat ->
                                 FilterChip(
                                     selected = selectedCategory == cat,
-                                    onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+                                    onClick = { setFilter(if (selectedCategory == cat) null else cat) },
                                     label = { Text(cat.label) },
                                 )
                             }
@@ -225,11 +252,7 @@ fun ServiceScreen(
                                         scope.launch { ServiceLogStore.saveAll(context, updated) }
                                     }
                                 } else null,
-                                onDelete = {
-                                    val updated = allEntries.filterNot { it.id == entry.id }
-                                    allEntries = updated
-                                    scope.launch { ServiceLogStore.saveAll(context, updated) }
-                                },
+                                onDelete = { pendingDelete = entry },
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
@@ -244,10 +267,41 @@ fun ServiceScreen(
         }
     }
 
+    pendingDelete?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete entry?") },
+            text = {
+                Text(
+                    "\"${entry.title}\" will be permanently removed from the logbook.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        val updated = allEntries.filterNot { it.id == entry.id }
+                        allEntries = updated
+                        scope.launch { ServiceLogStore.saveAll(context, updated) }
+                    },
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     if (showAddSheet && vin != null) {
         AddServiceEntrySheet(
             vin = vin,
-            defaultMileageKm = currentMileage,
+            defaultMileageKm = defaultMileage,
             onDismiss = { showAddSheet = false },
             onSave = { entry ->
                 showAddSheet = false
@@ -292,10 +346,11 @@ private fun ServiceEntryCard(
                 Column(Modifier.weight(1f)) {
                     Text(entry.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     val distUnit = LocalDistanceUnit.current
+                    val homeCurrency = LocalAppCurrency.current
                     val meta = buildList {
                         add(formatEpochMs(entry.dateEpochMs, "d MMM yyyy"))
                         entry.mileageKm?.let { add(distUnit.formatDistance(it)) }
-                        entry.cost?.let { add(String.format(Locale.ROOT, "%.0f", it)) }
+                        entry.cost?.let { add(homeCurrency.format(it, 2)) }
                     }.joinToString(" · ")
                     Text(meta, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 }
@@ -359,73 +414,77 @@ private fun AddServiceEntrySheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .imePadding(),
         ) {
-            Text("New logbook entry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("New logbook entry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+
+                ScrollHintRow(
+                    fadeColor = BottomSheetDefaults.ContainerColor,
+                    horizontalPadding = 0.dp,
+                ) {
+                    ServiceCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat.label) },
+                        )
+                    }
+                }
+
+                AppOutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title") },
+                    placeholder = { Text("e.g. Oil change, Winter tires, Rattling door") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AppOutlinedTextField(
+                        value = mileage,
+                        onValueChange = { s -> mileage = s.filter { it.isDigit() } },
+                        label = { Text("Odometer (km)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AppOutlinedTextField(
+                        value = cost,
+                        onValueChange = { s -> cost = s.filter { it.isDigit() || it == '.' || it == ',' } },
+                        label = { Text("Cost (optional)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                AppOutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (optional)") },
+                    placeholder = { Text("Workshop, part numbers, symptoms...") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ServiceCategory.entries.forEach { cat ->
-                    FilterChip(
-                        selected = category == cat,
-                        onClick = { category = cat },
-                        label = { Text(cat.label) },
-                    )
-                }
-            }
-
-            AppOutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Title") },
-                placeholder = { Text("e.g. Oil change, Winter tires, Rattling door") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                AppOutlinedTextField(
-                    value = mileage,
-                    onValueChange = { s -> mileage = s.filter { it.isDigit() } },
-                    label = { Text("Odometer (km)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                AppOutlinedTextField(
-                    value = cost,
-                    onValueChange = { s -> cost = s.filter { it.isDigit() || it == '.' || it == ',' } },
-                    label = { Text("Cost (optional)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            AppOutlinedTextField(
-                value = notes,
-                onValueChange = { notes = it },
-                label = { Text("Notes (optional)") },
-                placeholder = { Text("Workshop, part numbers, symptoms...") },
-                minLines = 2,
-                maxLines = 4,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 12.dp, bottom = 28.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
@@ -451,6 +510,66 @@ private fun AddServiceEntrySheet(
                     Text("Save")
                 }
             }
+        }
+    }
+}
+
+/**
+ * Horizontally scrollable chip row with edge fades that appear only when there is
+ * more content to scroll to, hinting that the row continues off-screen.
+ * Fades are drawn on top of the row content (drawWithContent) because overlay
+ * layout nodes cannot fill the height inside a lazy list item (unbounded max height).
+ */
+@Composable
+private fun ScrollHintRow(
+    fadeColor: Color,
+    horizontalPadding: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    var viewportWidth by remember { mutableStateOf(0) }
+    var contentWidth by remember { mutableStateOf(0) }
+    val fadeWidthPx = with(LocalDensity.current) { 24.dp.toPx() }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { viewportWidth = it.size.width }
+            .drawWithContent {
+                drawContent()
+                if (scrollState.value > 0) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            listOf(fadeColor, Color.Transparent),
+                            startX = 0f,
+                            endX = fadeWidthPx,
+                        ),
+                        topLeft = Offset.Zero,
+                        size = Size(fadeWidthPx, size.height),
+                    )
+                }
+                if (contentWidth > viewportWidth && scrollState.value < contentWidth - viewportWidth) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            listOf(Color.Transparent, fadeColor),
+                            startX = size.width - fadeWidthPx,
+                            endX = size.width,
+                        ),
+                        topLeft = Offset(size.width - fadeWidthPx, 0f),
+                        size = Size(fadeWidthPx, size.height),
+                    )
+                }
+            },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scrollState)
+                .onGloballyPositioned { contentWidth = it.size.width }
+                .padding(horizontal = horizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            content()
         }
     }
 }
