@@ -1230,7 +1230,7 @@ private fun RefuelEventRow(
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
                 text = if (ev.isElectric) {
                     "Charged +${ev.deltaPercent.roundToInt()}% (${ev.fromPercent.roundToInt()}% → ${ev.toPercent.roundToInt()}%)"
@@ -1243,9 +1243,16 @@ private fun RefuelEventRow(
             val sub = buildList {
                 add(formatEpochMs(ev.ts, "d MMM, HH:mm"))
                 ev.kmSincePrevious?.let { add("${distUnit.formatDistance(it)} since last") }
-                costText?.let { add(it) }
             }.joinToString(" · ")
             Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            costText?.let { cost ->
+                Text(
+                    cost,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.primary,
+                )
+            }
         }
         ev.mileageKm?.let {
             MicroLabel(distUnit.formatDistance(it))
