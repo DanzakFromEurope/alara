@@ -24,9 +24,8 @@ object AppIcons {
     val BatteryChargingFull: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_battery_charging)
     val LocalGasStation: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_fuel_station)
     val Thermostat: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_thermostat)
-    /** Campfire icon for Auxiliary Heating! */
-    val WbCloudy: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_aux_heating_campfire)
-    val AuxHeating: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_aux_heating_campfire)
+    val WbCloudy: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_aux_heating)
+    val AuxHeating: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_aux_heating)
     val Air: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_air)
     val Power: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_power)
     val Highlight: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_lights)
