@@ -73,6 +73,7 @@ import com.bettermyskoda.core.data.VehicleRepository
 import com.bettermyskoda.core.ui.components.CardNote
 import com.bettermyskoda.core.ui.components.Hairline
 import com.bettermyskoda.core.ui.components.MicroLabel
+import com.bettermyskoda.core.ui.components.ScreenTitle
 import com.bettermyskoda.core.ui.theme.LocalAppCurrency
 import com.bettermyskoda.core.ui.theme.LocalDistanceUnit
 import com.bettermyskoda.core.ui.components.ScrollToTopButton
@@ -142,7 +143,27 @@ fun ServiceScreen(
     val defaultMileage = listOfNotNull(currentMileage, lastEntryMileage).maxOrNull()
 
     val listState = rememberLazyListState()
-    Scaffold(contentWindowInsets = WindowInsets.statusBars) { padding ->
+    Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
+        topBar = {
+            ScreenTitle(
+                title = "Service",
+                caption = carLabel,
+                trailing = if (vin != null) {
+                    {
+                        FilterChip(
+                            selected = false,
+                            onClick = { showAddSheet = true },
+                            label = { Text("Add") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                        )
+                    }
+                } else null,
+            )
+        },
+    ) { padding ->
         Box(
             Modifier
                 .fillMaxSize()
@@ -151,30 +172,9 @@ fun ServiceScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 16.dp, bottom = 110.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            MicroLabel("SERVICE & LOGBOOK")
-                            Text(carLabel, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                        }
-                        if (vin != null) {
-                            Button(onClick = { showAddSheet = true }) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Add")
-                            }
-                        }
-                    }
-                }
-
                 if (vin == null) {
                     item(key = "no-car") {
                         CardNote(
