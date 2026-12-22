@@ -3,25 +3,33 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:scaleX="0.857"
+        android:scaleY="0.857"
+        android:translateX="0.2"
+        android:translateY="0.3">
     <path
-        android:fillColor="#00000000"
-        android:pathData="M 6.0 19.0 H 18.0 A 4.4 4.4 0 0 0 18.8 10.3 A 6.0 6.0 0 0 0 7.1 8.5 A 4.6 4.6 0 0 0 6.0 19.0 Z"
-        android:strokeColor="#FF000000"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="1.9" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M 8.8 12.4 H 15.2 L 13.4 10.6"
-        android:strokeColor="#FF000000"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="1.5" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M 15.2 14.8 H 8.8 L 10.6 16.6"
-        android:strokeColor="#FF000000"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="1.5" />
+            android:fillColor="#00000000"
+            android:pathData="M 6.0 19.0 H 18.0 A 4.4 4.4 0 0 0 18.8 10.3 A 6.0 6.0 0 0 0 7.1 8.5 A 4.6 4.6 0 0 0 6.0 19.0 Z"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.22" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M 8.8 12.4 H 15.2 L 13.4 10.6"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="1.75" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M 15.2 14.8 H 8.8 L 10.6 16.6"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="1.75" />
+    </group>
 </vector>
