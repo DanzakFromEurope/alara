@@ -1,5 +1,7 @@
 package com.bettermyskoda.feature.onboarding
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -78,7 +80,7 @@ fun OnboardingScreen(
                 title = { Text("Add car") },
                 navigationIcon = {
                     IconButton(onClick = onNavigateUp) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(AppIcons.ArrowBack, contentDescription = "Back")
                     }
                 },
             )
@@ -111,7 +113,7 @@ fun OnboardingScreen(
             ) {
                 Text("API documentation")
                 Spacer(Modifier.width(4.dp))
-                Icon(Icons.Default.OpenInNew, contentDescription = null, Modifier.size(16.dp))
+                Icon(AppIcons.OpenInNew, contentDescription = null, Modifier.size(16.dp))
             }
 
             AppOutlinedTextField(
@@ -137,7 +139,7 @@ fun OnboardingScreen(
                 trailingIcon = {
                     IconButton(onClick = { showApiKey = !showApiKey }) {
                         Icon(
-                            if (showApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            if (showApiKey) AppIcons.VisibilityOff else AppIcons.Visibility,
                             contentDescription = if (showApiKey) "Hide API key" else "Show API key",
                         )
                     }
@@ -198,12 +200,12 @@ fun OnboardingScreen(
                     when (check.status) {
                         VinCheckStatus.CHECKING -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         VinCheckStatus.OK -> Icon(
-                            Icons.Default.CheckCircle,
+                            AppIcons.CheckCircle,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                         )
                         VinCheckStatus.FAILED -> Icon(
-                            Icons.Default.ErrorOutline,
+                            AppIcons.ErrorOutline,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
                         )

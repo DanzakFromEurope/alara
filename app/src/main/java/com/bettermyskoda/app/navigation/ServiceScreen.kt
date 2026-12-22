@@ -1,5 +1,7 @@
 package com.bettermyskoda.app.navigation
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -156,7 +158,7 @@ fun ServiceScreen(
                             onClick = { showAddSheet = true },
                             label = { Text("Add") },
                             leadingIcon = {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
                         )
                     }
@@ -341,7 +343,7 @@ private fun ServiceEntryCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = if (isOpenProblem) Icons.Default.Warning else Icons.Default.Build,
+                    imageVector = if (isOpenProblem) AppIcons.Warning else AppIcons.Build,
                     contentDescription = null,
                     tint = if (isOpenProblem) scheme.error else scheme.primary,
                     modifier = Modifier.size(18.dp),
@@ -361,7 +363,7 @@ private fun ServiceEntryCard(
                 if (onToggleResolved != null) {
                     IconButton(onClick = onToggleResolved, modifier = Modifier.size(32.dp)) {
                         Icon(
-                            Icons.Default.CheckCircle,
+                            AppIcons.CheckCircle,
                             contentDescription = if (entry.resolved) "Mark open" else "Mark resolved",
                             tint = if (entry.resolved) scheme.primary else scheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
@@ -370,7 +372,7 @@ private fun ServiceEntryCard(
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
                     Icon(
-                        Icons.Default.Delete,
+                        AppIcons.Delete,
                         contentDescription = "Delete entry",
                         tint = scheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),

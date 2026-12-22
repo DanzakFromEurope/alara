@@ -1,5 +1,7 @@
 package com.bettermyskoda.app.navigation
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -167,7 +169,7 @@ fun SettingsScreen(
                             Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        Icons.Default.Garage,
+                                        AppIcons.Garage,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),
                                         tint = MaterialTheme.colorScheme.primary,
@@ -184,7 +186,7 @@ fun SettingsScreen(
                             }
                             Spacer(Modifier.width(8.dp))
                             Icon(
-                                Icons.Default.ChevronRight,
+                                AppIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -253,7 +255,7 @@ private fun AppearanceCard(
         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Default.DarkMode,
+                    AppIcons.DarkMode,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = scheme.primary,
@@ -381,7 +383,7 @@ private fun UnitsCard(
         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Default.Straighten,
+                    AppIcons.Straighten,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = scheme.primary,
@@ -440,7 +442,7 @@ private fun UnitsCard(
                         contentPadding = PaddingValues(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                     ) {
                         Text("${currency.code} (${currency.symbol})")
-                        Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                        Icon(AppIcons.ArrowDropDown, contentDescription = null)
                     }
                     DropdownMenu(
                         expanded = currencyExpanded,
@@ -569,7 +571,7 @@ private fun SmartAlertsCard(
         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Default.Notifications,
+                    AppIcons.Notifications,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = scheme.primary,
@@ -758,7 +760,7 @@ private fun CloudSyncCard(
         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Default.CloudSync,
+                    AppIcons.CloudSync,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = scheme.primary,

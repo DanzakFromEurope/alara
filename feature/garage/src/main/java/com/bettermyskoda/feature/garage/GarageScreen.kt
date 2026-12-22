@@ -1,5 +1,7 @@
 package com.bettermyskoda.feature.garage
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,7 +72,7 @@ fun GarageScreen(
                 },
                 trailing = {
                     FilledTonalIconButton(onClick = onAddAccount) {
-                        Icon(Icons.Default.Add, contentDescription = "Add car")
+                        Icon(AppIcons.Add, contentDescription = "Add car")
                     }
                 },
             )
@@ -188,7 +190,7 @@ private fun EmptyGarage(onAddAccount: () -> Unit) {
         )
         Spacer(Modifier.height(24.dp))
         Button(onClick = onAddAccount) {
-            Icon(Icons.Default.Add, contentDescription = null)
+            Icon(AppIcons.Add, contentDescription = null)
             Spacer(Modifier.height(4.dp))
             Text("Add car")
         }

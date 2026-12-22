@@ -1,5 +1,7 @@
 package com.bettermyskoda.feature.vehicle
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -269,7 +271,7 @@ private fun EditableDropdownField(
             placeholder = { Text(placeholder) },
             trailingIcon = {
                 IconButton(onClick = { expanded = !expanded }) {
-                    Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose $label")
+                    Icon(AppIcons.ArrowDropDown, contentDescription = "Choose $label")
                 }
             },
             singleLine = true,

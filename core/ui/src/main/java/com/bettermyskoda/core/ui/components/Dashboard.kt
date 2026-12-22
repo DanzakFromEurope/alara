@@ -1,5 +1,7 @@
 package com.bettermyskoda.core.ui.components
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -196,7 +198,7 @@ fun HeroPanel(
                 )
             } else if (fallbackGlyph) {
                 Icon(
-                    Icons.Default.DirectionsCar,
+                    AppIcons.DirectionsCar,
                     contentDescription = null,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)

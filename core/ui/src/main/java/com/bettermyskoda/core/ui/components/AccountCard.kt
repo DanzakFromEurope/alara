@@ -1,5 +1,7 @@
 package com.bettermyskoda.core.ui.components
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -88,7 +90,7 @@ private fun AccountFooter(account: Account, onEditLabel: (() -> Unit)?) {
     ) {
         if (expiry != null) {
             Icon(
-                imageVector = Icons.Default.Key,
+                imageVector = AppIcons.Key,
                 contentDescription = null,
                 modifier = Modifier.size(13.dp),
                 tint = if (expiringSoon) scheme.error else scheme.onSurfaceVariant,
@@ -109,7 +111,7 @@ private fun AccountFooter(account: Account, onEditLabel: (() -> Unit)?) {
         if (onEditLabel != null) {
             IconButton(onClick = onEditLabel, modifier = Modifier.size(32.dp)) {
                 Icon(
-                    Icons.Default.Edit,
+                    AppIcons.Edit,
                     contentDescription = "Rename account",
                     modifier = Modifier.size(15.dp),
                     tint = scheme.onSurfaceVariant,

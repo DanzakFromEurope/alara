@@ -1,5 +1,7 @@
 package com.bettermyskoda.app.navigation
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
@@ -321,31 +323,31 @@ fun BetterMyskodaApp(container: AppContainer, startVin: String? = null) {
                         FloatingTabItem(
                             selected = route?.startsWith("vehicle/") == true,
                             onClick = { openCar() },
-                            icon = Icons.Default.DirectionsCar,
+                            icon = AppIcons.DirectionsCar,
                             label = "Car",
                         )
                         FloatingTabItem(
                             selected = route == ROUTE_MAP,
                             onClick = { navigateTab(ROUTE_MAP) },
-                            icon = Icons.Default.Map,
+                            icon = AppIcons.Map,
                             label = "Map",
                         )
                         FloatingTabItem(
                             selected = route == ROUTE_METRICS,
                             onClick = { navigateTab(ROUTE_METRICS) },
-                            icon = Icons.Default.BarChart,
+                            icon = AppIcons.BarChart,
                             label = "Metrics",
                         )
                         FloatingTabItem(
                             selected = route == ROUTE_SERVICE,
                             onClick = { navigateTab(ROUTE_SERVICE) },
-                            icon = Icons.Default.Build,
+                            icon = AppIcons.Build,
                             label = "Service",
                         )
                         FloatingTabItem(
                             selected = route == ROUTE_SETTINGS || route == ROUTE_GARAGE,
                             onClick = { navigateTab(ROUTE_SETTINGS) },
-                            icon = Icons.Default.Settings,
+                            icon = AppIcons.Settings,
                             label = "Settings",
                         )
                     }
@@ -377,8 +379,8 @@ private fun FloatingTabItem(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 val iconSize = when (icon) {
-                    Icons.Default.Build -> 20.dp
-                    Icons.Default.BarChart -> 24.dp
+                    AppIcons.Build -> 20.dp
+                    AppIcons.BarChart -> 24.dp
                     else -> 22.dp
                 }
                 Icon(

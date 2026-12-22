@@ -1,5 +1,7 @@
 package com.bettermyskoda.core.ui.components
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -80,7 +82,7 @@ fun VehicleRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Default.ErrorOutline,
+                    AppIcons.ErrorOutline,
                     contentDescription = null,
                     modifier = Modifier.size(26.dp),
                     tint = scheme.error,
@@ -114,7 +116,7 @@ fun VehicleRow(
             StatusPill("Current", StatusTone.Active)
         } else {
             Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                AppIcons.KeyboardArrowRight,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
@@ -133,7 +135,7 @@ private fun VehicleThumb(renderUrl: String?, imageLoader: ImageLoader) {
     if (renderUrl == null) {
         Box(tile, contentAlignment = Alignment.Center) {
             Icon(
-                imageVector = Icons.Default.DirectionsCar,
+                imageVector = AppIcons.DirectionsCar,
                 contentDescription = null,
                 modifier = Modifier.size(28.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,

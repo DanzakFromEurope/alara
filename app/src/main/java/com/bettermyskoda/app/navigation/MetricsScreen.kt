@@ -1,5 +1,7 @@
 package com.bettermyskoda.app.navigation
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.CircleShape
@@ -178,7 +180,7 @@ fun MetricsScreen(
                             onClick = { showFleet = !showFleet },
                             label = { Text(if (showFleet) "All cars" else "Fleet") },
                             leadingIcon = {
-                                Icon(Icons.Default.DirectionsCar, contentDescription = null, Modifier.size(16.dp))
+                                Icon(AppIcons.DirectionsCar, contentDescription = null, Modifier.size(16.dp))
                             },
                         )
                     }
@@ -425,7 +427,7 @@ private fun DrivingDataCard(
     ) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Route, null, Modifier.height(16.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(AppIcons.Route, null, Modifier.height(16.dp), tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
                 MicroLabel("Driving data")
             }
@@ -555,7 +557,7 @@ private fun DrivingHeatmapCard(
     ) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.CalendarMonth, null, Modifier.size(16.dp), tint = scheme.primary)
+                Icon(AppIcons.CalendarMonth, null, Modifier.size(16.dp), tint = scheme.primary)
                 Spacer(Modifier.width(8.dp))
                 MicroLabel("35-day activity heatmap")
             }
@@ -803,7 +805,7 @@ private fun RefuelCostCard(
     ) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.LocalGasStation, null, Modifier.size(16.dp), tint = scheme.primary)
+                Icon(AppIcons.LocalGasStation, null, Modifier.size(16.dp), tint = scheme.primary)
                 Spacer(Modifier.width(8.dp))
                 MicroLabel("Refuels, charges & cost", modifier = Modifier.weight(1f))
                 TextButton(
@@ -872,7 +874,7 @@ private fun RefuelCostCard(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     ) {
                         Text("View all (${events.size})")
-                        Icon(Icons.Default.ChevronRight, null, Modifier.size(16.dp))
+                        Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp))
                     }
                 }
             }
@@ -898,7 +900,7 @@ private fun RefuelCostCard(
                             MicroLabel("${events.size} sessions · tap any to inspect or edit cost")
                         }
                         IconButton(onClick = { showAllSessions = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
+                            Icon(AppIcons.Close, contentDescription = "Close")
                         }
                     }
                 },
@@ -1077,7 +1079,7 @@ private fun RefuelCostCard(
                     Box {
                         OutlinedButton(onClick = { currencyMenuExpanded = true }) {
                             Text(pickedCurrency.code)
-                            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                            Icon(AppIcons.ArrowDropDown, contentDescription = null)
                         }
                         DropdownMenu(
                             expanded = currencyMenuExpanded,
@@ -1263,7 +1265,7 @@ private fun RefuelEventRow(
         }
         Spacer(Modifier.width(4.dp))
         Icon(
-            Icons.Default.ChevronRight,
+            AppIcons.ChevronRight,
             contentDescription = null,
             tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
             modifier = Modifier.size(16.dp),
@@ -1288,7 +1290,7 @@ private fun TripJournalCard(
     ) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Place, null, Modifier.size(16.dp), tint = scheme.primary)
+                Icon(AppIcons.Place, null, Modifier.size(16.dp), tint = scheme.primary)
                 Spacer(Modifier.width(8.dp))
                 MicroLabel("Recent trips & stops")
             }
@@ -1398,7 +1400,7 @@ private fun FleetMetricsList(
             ) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.DirectionsCar, null, Modifier.size(16.dp), tint = scheme.primary)
+                        Icon(AppIcons.DirectionsCar, null, Modifier.size(16.dp), tint = scheme.primary)
                         Spacer(Modifier.width(8.dp))
                         MicroLabel("30-day breakdown by car")
                     }

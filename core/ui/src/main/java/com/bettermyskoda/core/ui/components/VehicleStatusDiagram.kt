@@ -1,5 +1,7 @@
 package com.bettermyskoda.core.ui.components
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -103,7 +105,7 @@ fun VehicleStatusDiagram(
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             StatusZoneTile(
-                iconVector = if (unlocked) Icons.Default.LockOpen else Icons.Default.Lock,
+                iconVector = if (unlocked) AppIcons.LockOpen else AppIcons.Lock,
                 title = when {
                     unlocked -> "Unlocked"
                     locked -> "Locked"
@@ -147,7 +149,7 @@ fun VehicleStatusDiagram(
             )
             if (lightsOn) {
                 StatusZoneTile(
-                    iconVector = Icons.Default.Highlight,
+                    iconVector = AppIcons.Highlight,
                     title = "Lights",
                     subtitle = "On",
                     isAlert = true,

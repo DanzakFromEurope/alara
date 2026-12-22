@@ -1,5 +1,7 @@
 package com.bettermyskoda.app.navigation
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -200,7 +202,7 @@ fun MapScreen(
                     modifier = Modifier.padding(32.dp),
                 ) {
                     Icon(
-                        Icons.Default.LocationOn,
+                        AppIcons.LocationOn,
                         contentDescription = null,
                         modifier = Modifier.size(40.dp),
                         tint = MaterialTheme.colorScheme.primary,
@@ -283,7 +285,7 @@ fun MapScreen(
                         if (refreshing) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh location")
+                            Icon(AppIcons.Refresh, contentDescription = "Refresh location")
                         }
                     }
                 }
@@ -313,7 +315,7 @@ fun MapScreen(
                                 if (loadingRange) {
                                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                                 } else {
-                                    Icon(Icons.Default.Radar, contentDescription = null, Modifier.size(16.dp))
+                                    Icon(AppIcons.Radar, contentDescription = null, Modifier.size(16.dp))
                                 }
                             },
                         )
@@ -326,7 +328,7 @@ fun MapScreen(
                             elevation = FilterChipDefaults.elevatedFilterChipElevation(elevation = 4.dp),
                             label = { Text("History") },
                             leadingIcon = {
-                                Icon(Icons.Default.History, contentDescription = null, Modifier.size(16.dp))
+                                Icon(AppIcons.History, contentDescription = null, Modifier.size(16.dp))
                             },
                         )
                     }
@@ -341,7 +343,7 @@ fun MapScreen(
                             )
                         },
                         leadingIcon = {
-                            Icon(Icons.Default.Star, contentDescription = null, Modifier.size(16.dp))
+                            Icon(AppIcons.Star, contentDescription = null, Modifier.size(16.dp))
                         },
                     )
                 }
@@ -383,7 +385,7 @@ fun MapScreen(
                             contentColor = MaterialTheme.colorScheme.primary,
                             shape = CircleShape,
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "Zoom in")
+                            Icon(AppIcons.Add, contentDescription = "Zoom in")
                         }
                         SmallFloatingActionButton(
                             onClick = { mapView?.controller?.zoomOut() },
@@ -391,7 +393,7 @@ fun MapScreen(
                             contentColor = MaterialTheme.colorScheme.primary,
                             shape = CircleShape,
                         ) {
-                            Icon(Icons.Default.Remove, contentDescription = "Zoom out")
+                            Icon(AppIcons.Remove, contentDescription = "Zoom out")
                         }
                         SmallFloatingActionButton(
                             onClick = { recenterKey++ },
@@ -399,7 +401,7 @@ fun MapScreen(
                             contentColor = MaterialTheme.colorScheme.primary,
                             shape = CircleShape,
                         ) {
-                            Icon(Icons.Default.MyLocation, contentDescription = "Centre on car")
+                            Icon(AppIcons.MyLocation, contentDescription = "Centre on car")
                         }
                     }
                 }
@@ -438,7 +440,7 @@ fun MapScreen(
                                     }
                             },
                         ) {
-                            Icon(Icons.Default.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(AppIcons.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Go")
                         }
@@ -448,10 +450,10 @@ fun MapScreen(
                                 showSaveFavoriteDialog = true
                             },
                         ) {
-                            Icon(Icons.Default.StarBorder, contentDescription = "Add to favorites")
+                            Icon(AppIcons.StarBorder, contentDescription = "Add to favorites")
                         }
                         IconButton(onClick = { droppedPin = null }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear pin", modifier = Modifier.size(18.dp))
+                            Icon(AppIcons.Close, contentDescription = "Clear pin", modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -829,7 +831,7 @@ private fun LocationCard(
         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Default.LocationOn,
+                    AppIcons.LocationOn,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.primary,
@@ -846,7 +848,7 @@ private fun LocationCard(
                 if (onToggleFavorite != null) {
                     IconButton(onClick = onToggleFavorite, modifier = Modifier.size(32.dp)) {
                         Icon(
-                            imageVector = if (isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                            imageVector = if (isFavorite) AppIcons.Star else AppIcons.StarBorder,
                             contentDescription = if (isFavorite) "Remove favorite" else "Save favorite",
                             tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
@@ -892,7 +894,7 @@ private fun LocationCard(
                         enabled = latitude != null && longitude != null,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Icon(Icons.Default.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(AppIcons.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Directions")
                     }
@@ -900,7 +902,7 @@ private fun LocationCard(
                         onClick = onCopy,
                         enabled = latitude != null && longitude != null,
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(AppIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Copy")
                     }
@@ -991,7 +993,7 @@ private fun PlacesBottomSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                Icons.Default.Star,
+                                AppIcons.Star,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp),
@@ -1010,7 +1012,7 @@ private fun PlacesBottomSheet(
                             }
                             IconButton(onClick = { onDeleteFavorite(place) }, modifier = Modifier.size(32.dp)) {
                                 Icon(
-                                    Icons.Default.Delete,
+                                    AppIcons.Delete,
                                     contentDescription = "Delete favorite",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp),
@@ -1035,7 +1037,7 @@ private fun PlacesBottomSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                Icons.Default.History,
+                                AppIcons.History,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),

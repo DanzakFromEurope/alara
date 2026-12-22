@@ -1,5 +1,7 @@
 package com.bettermyskoda.core.ui.components
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -598,7 +600,7 @@ fun DrivingCarStage(
             Box(Modifier.fillMaxSize().then(swipeModifier), contentAlignment = Alignment.Center) {
                 if (showPlaceholder) {
                     Icon(
-                        Icons.Default.DirectionsCar,
+                        AppIcons.DirectionsCar,
                         contentDescription = null,
                         tint = fallbackTint,
                         modifier = Modifier.fillMaxSize(0.45f),

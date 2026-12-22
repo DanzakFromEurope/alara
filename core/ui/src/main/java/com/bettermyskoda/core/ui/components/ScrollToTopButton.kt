@@ -1,5 +1,7 @@
 package com.bettermyskoda.core.ui.components
 
+import com.bettermyskoda.core.ui.theme.AppIcons
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -68,7 +70,7 @@ fun ScrollToTopButton(
             modifier = Modifier.size(44.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.ArrowUpward, contentDescription = "Back to top")
+                Icon(AppIcons.ArrowUpward, contentDescription = "Back to top")
             }
         }
     }
