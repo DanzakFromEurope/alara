@@ -43,7 +43,7 @@ data class BatteryCalibration(
 private const val DEFAULT_AC_EFFICIENCY = 0.85
 private const val DEFAULT_DC_EFFICIENCY = 0.94
 private const val MIN_WALL_DELTA_PCT = 25.0
-private const val MIN_HEALTH_DELTA_PCT = 30.0
+private const val MIN_HEALTH_DELTA_PCT = 25.0
 private const val MAX_HEALTH_TO_PCT = 99.0
 private const val MIN_WALL_SAMPLES = 2
 private const val MIN_HEALTH_SAMPLES = 3

@@ -1130,14 +1130,15 @@ private fun CarDetailsBottomSheet(
                         if (!ev.isElectric) return@mapNotNull null
                         val suffix = "_ev"
                         val obj = root.optJSONObject(ev.sessionKey) ?: run {
-                            val windowStart = ev.startTs - 4L * 60 * 60 * 1000
+                            val windowStart = ev.startTs - 12L * 60 * 60 * 1000
+                            val windowEnd = ev.ts + 60L * 60 * 1000
                             var best: Pair<Long, org.json.JSONObject>? = null
                             val keys = root.keys()
                             while (keys.hasNext()) {
                                 val k = keys.next()
                                 if (!k.endsWith(suffix)) continue
                                 val ts = k.substringBefore('_').toLongOrNull() ?: continue
-                                if (ts in windowStart..ev.ts) {
+                                if (ts in windowStart..windowEnd) {
                                     val dist = kotlin.math.abs(ts - ev.startTs)
                                     val candidate = root.optJSONObject(k) ?: continue
                                     if (best == null || dist < best.first) best = dist to candidate
@@ -1173,7 +1174,7 @@ private fun CarDetailsBottomSheet(
                         val gNum = if (g % 1.0 == 0.0) g.toInt().toString() else g.toString()
                         "$gNum kWh gross · "
                     } ?: ""
-                    "${grossPart}log 3+ charges with actual kWh"
+                    "${grossPart}${calibration.healthSampleCount}/3 clean charges (≥25%, <99%)"
                 }
                 KV("Battery health (est.)", healthDisplay)
             }
