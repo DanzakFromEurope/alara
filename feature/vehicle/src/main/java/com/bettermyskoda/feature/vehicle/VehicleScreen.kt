@@ -1465,9 +1465,9 @@ private fun buildQuickActions(v: VehicleState): List<QuickActionItem> {
 
     val auxRunning = v.auxiliaryHeating?.state?.equals("ON", ignoreCase = true) == true
     if (auxRunning && "stopAuxiliaryHeating" in opNames) {
-        out += QuickActionItem("stopAuxiliaryHeating", "Stop heat", AppIcons.Thermostat, true, directCommand = VehicleCommand.StopAuxiliaryHeating)
+        out += QuickActionItem("stopAuxiliaryHeating", "Stop heat", AppIcons.AuxHeating, true, directCommand = VehicleCommand.StopAuxiliaryHeating)
     } else if ("startAuxiliaryHeating" in opNames) {
-        out += QuickActionItem("startAuxiliaryHeating", "Aux heat", AppIcons.Thermostat, false, dialog = CommandDialog.StartAuxiliaryHeating)
+        out += QuickActionItem("startAuxiliaryHeating", "Aux heat", AppIcons.AuxHeating, false, dialog = CommandDialog.StartAuxiliaryHeating)
     }
 
     val ventRunning = v.activeVentilation?.state?.equals("ON", ignoreCase = true) == true
