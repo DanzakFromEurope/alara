@@ -328,24 +328,24 @@ private fun AppearanceCard(
 private val ThemeMode.label: String
     get() = when (this) {
         ThemeMode.System -> "System"
+        ThemeMode.ItalyBlue -> "RS Light"
+        ThemeMode.MambaLime -> "RS Dark"
         ThemeMode.Light -> "MB Light"
         ThemeMode.Dark -> "MB Dark"
-        ThemeMode.MambaLime -> "Mamba Lime"
-        ThemeMode.ItalyBlue -> "Italy Blue"
     }
 
 private val ThemeMode.subtitle: String
     get() = when (this) {
-        ThemeMode.System -> "Follows device light / dark (MB)"
+        ThemeMode.System -> "Follows device light / dark (RS)"
+        ThemeMode.ItalyBlue -> "Light · Italy Blue & Moon White"
+        ThemeMode.MambaLime -> "Dark · Mamba Lime & Obsidian"
         ThemeMode.Light -> "Light · classic mint & forest"
         ThemeMode.Dark -> "Dark · deep emerald cockpit"
-        ThemeMode.MambaLime -> "Dark · obsidian & Mamba Lime"
-        ThemeMode.ItalyBlue -> "Light · moon white & Italy Blue"
     }
 
 private val ThemeMode.swatchBg: Color
     get() = when (this) {
-        ThemeMode.System -> Color(0xFF94A3B8)
+        ThemeMode.System -> Color(0xFF6CC4F0)
         ThemeMode.Light -> Color(0xFFF6F9F7)
         ThemeMode.Dark -> Color(0xFF0E1A16)
         ThemeMode.MambaLime -> Color(0xFF121417)
@@ -354,7 +354,7 @@ private val ThemeMode.swatchBg: Color
 
 private val ThemeMode.swatchAccent: Color
     get() = when (this) {
-        ThemeMode.System -> Color(0xFF0E3A2F)
+        ThemeMode.System -> Color(0xFFA3E635)
         ThemeMode.Light -> Color(0xFF78FAAE)
         ThemeMode.Dark -> Color(0xFF78FAAE)
         ThemeMode.MambaLime -> Color(0xFFA3E635)

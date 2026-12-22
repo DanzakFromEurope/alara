@@ -160,7 +160,7 @@ fun BetterMyskodaTheme(
 ) {
     val systemDark = isSystemInDarkTheme()
     val colorScheme = when (themeMode) {
-        ThemeMode.System -> if (systemDark) DarkColors else LightColors
+        ThemeMode.System -> if (systemDark) MambaLimeColors else ItalyBlueColors
         ThemeMode.Light -> LightColors
         ThemeMode.Dark -> DarkColors
         ThemeMode.MambaLime -> MambaLimeColors
