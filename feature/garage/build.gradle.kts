@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.bettermyskoda.feature.garage"
+    namespace = "com.alara.feature.garage"
     compileSdk = libs.versions.compileSdk.get().toInt()
     compileSdkMinor = libs.versions.compileSdkMinor.get().toInt()
 

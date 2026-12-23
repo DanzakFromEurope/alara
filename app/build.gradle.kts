@@ -8,12 +8,12 @@ val gitShortSha: String = providers.exec {
 }.standardOutput.asText.map { it.trim() }.orElse("dev").get()
 
 android {
-    namespace = "com.bettermyskoda.app"
+    namespace = "com.alara.app"
     compileSdk = libs.versions.compileSdk.get().toInt()
     compileSdkMinor = libs.versions.compileSdkMinor.get().toInt()
 
     defaultConfig {
-        applicationId = "com.bettermyskoda.app"
+        applicationId = "com.alara.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 9

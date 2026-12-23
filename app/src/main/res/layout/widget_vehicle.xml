@@ -21,7 +21,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="OurSkoda"
+            android:text="Alara"
             android:textColor="#FFFFFFFF"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -146,7 +146,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Tap to open OurSkoda"
+            android:text="Tap to open Alara"
             android:textColor="#80FFFFFF"
             android:textSize="10sp" />
 

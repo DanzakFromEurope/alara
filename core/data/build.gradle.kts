@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "com.bettermyskoda.core.data"
+    namespace = "com.alara.core.data"
     compileSdk = libs.versions.compileSdk.get().toInt()
     compileSdkMinor = libs.versions.compileSdkMinor.get().toInt()
 

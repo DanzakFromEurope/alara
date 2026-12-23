@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.bettermyskoda.feature.onboarding"
+    namespace = "com.alara.feature.onboarding"
     compileSdk = libs.versions.compileSdk.get().toInt()
     compileSdkMinor = libs.versions.compileSdkMinor.get().toInt()
 

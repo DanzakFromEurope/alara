@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.bettermyskoda.core.ui"
+    namespace = "com.alara.core.ui"
     compileSdk = libs.versions.compileSdk.get().toInt()
     compileSdkMinor = libs.versions.compileSdkMinor.get().toInt()
 

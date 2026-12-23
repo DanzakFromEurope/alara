@@ -1,0 +1,338 @@
+package com.alara.app.sync
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
+import com.alara.app.data.SessionCostEntry
+import com.alara.app.data.SessionCostStore
+import com.alara.core.data.CloudSyncHook
+import com.alara.core.data.VehicleRepository
+import com.alara.core.model.CachedVehicle
+import com.alara.core.model.VehicleSnapshot
+import com.alara.core.model.VehicleSpec
+import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Single-file Cloud Sync via Android Storage Access Framework (SAF).
+ * Works with Google Drive, OneDrive, Dropbox, Nextcloud, or local storage with zero OAuth setup.
+ *
+ * - Merges odometer/trip/charging history by timestamp, session costs by sessionKey, specs, and
+ *   latest cached VehicleState per VIN (enabling cloud-first freshness & read-only viewer mode).
+ * - Optionally stores Škoda API keys encrypted with AES-256-GCM + PBKDF2WithHmacSHA256 using an
+ *   owner-chosen passphrase (never stored in plaintext).
+ */
+class CloudSyncManager(
+    private val context: Context,
+    private val repository: VehicleRepository,
+) : CloudSyncHook {
+
+    data class SyncStatus(
+        val connectedUri: String? = null,
+        val displayName: String? = null,
+        val autoSync: Boolean = true,
+        val lastSyncEpochMs: Long? = null,
+        val lastMessage: String? = null,
+        val hasEncryptedKeysInFile: Boolean = false,
+        val isSyncing: Boolean = false,
+    ) {
+        val isConnected: Boolean get() = !connectedUri.isNullOrBlank()
+    }
+
+    data class SyncResult(
+        val success: Boolean,
+        val message: String,
+        val needsPassphraseToImportKeys: Boolean = false,
+    )
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val gson: Gson = GsonBuilder().create()
+    private val syncMutex = Mutex()
+    @Volatile private var lastPullEpochMs: Long = 0L
+
+    private val _status = MutableStateFlow(loadStatus())
+    val status: StateFlow<SyncStatus> = _status.asStateFlow()
+
+    fun connectUri(uri: Uri): String {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }
+        val name = queryDisplayName(uri) ?: "alara-sync.json"
+        prefs.edit()
+            .putString(KEY_URI, uri.toString())
+            .putString(KEY_NAME, name)
+            .apply()
+        _status.value = loadStatus()
+        return name
+    }
+
+    fun disconnect() {
+        prefs.edit()
+            .remove(KEY_URI)
+            .remove(KEY_NAME)
+            .remove(KEY_LAST_SYNC)
+            .remove(KEY_LAST_MSG)
+            .remove(KEY_HAS_ENC_KEYS)
+            .apply()
+        _status.value = loadStatus()
+    }
+
+    fun setAutoSync(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_SYNC, enabled).apply()
+        _status.value = loadStatus()
+    }
+
+    /**
+     * Performs a full bidirectional merge-sync with the connected cloud file.
+     *
+     * @param exportPassphrase If non-blank, encrypts local API keys into the cloud file.
+     * @param importPassphrase If non-blank, attempts to decrypt `encryptedKeys` from the cloud file.
+     */
+    suspend fun syncNow(
+        exportPassphrase: String? = null,
+        importPassphrase: String? = null,
+    ): SyncResult = withContext(Dispatchers.IO) {
+        val uriStr = prefs.getString(KEY_URI, null)
+            ?: return@withContext SyncResult(false, "No cloud sync file connected")
+        val uri = Uri.parse(uriStr)
+
+        syncMutex.withLock {
+            _status.value = _status.value.copy(isSyncing = true)
+            try {
+                // 1. Read existing remote payload (if file is non-empty).
+                val remoteRaw = readTextFromUri(uri)
+                val remote = if (!remoteRaw.isNullOrBlank()) {
+                    runCatching { gson.fromJson(remoteRaw, CloudSyncPayload::class.java) }.getOrNull()
+                } else {
+                    null
+                }
+
+                // 2. Decrypt remote API keys if requested.
+                var decryptedKeys: Map<String, String> = emptyMap()
+                val remoteHasKeys = remote?.encryptedKeys != null
+                if (remoteHasKeys && !importPassphrase.isNullOrBlank()) {
+                    val decryptedJson = decryptAesGcm(remote!!.encryptedKeys!!, importPassphrase)
+                        ?: return@withLock finish(SyncResult(false, "Wrong passphrase for encrypted API keys"))
+                    decryptedKeys = runCatching {
+                        gson.fromJson(decryptedJson, KeyBundleJson::class.java)?.keysByVin.orEmpty()
+                    }.getOrDefault(emptyMap())
+                }
+
+                // 3. Merge remote data into local stores.
+                if (remote != null) {
+                    repository.mergeCloudData(
+                        cachedVehicles = remote.cachedVehicles.orEmpty(),
+                        history = remote.history.orEmpty(),
+                        specs = remote.specs.orEmpty(),
+                        labelsByVin = remote.labelsByVin.orEmpty(),
+                        decryptedApiKeysByVin = decryptedKeys,
+                    )
+                    // Merge per-session costs & calibration overrides.
+                    remote.sessionCosts.orEmpty().forEach { (vin, entries) ->
+                        val local = SessionCostStore.loadForVin(context, vin)
+                        entries.forEach { (sessionKey, entry) ->
+                            if (sessionKey !in local) {
+                                SessionCostStore.saveEntry(context, vin, entry)
+                            }
+                        }
+                    }
+                }
+
+                // 4. Build merged payload to write back.
+                val localCached = repository.allCachedVehicles()
+                val localHistory = repository.allHistorySnapshot()
+                val localSpecs = repository.allSpecs()
+                val localAccounts = repository.accounts.first()
+                val labelsByVin = LinkedHashMap<String, String>()
+                remote?.labelsByVin?.let { labelsByVin.putAll(it) }
+                localAccounts.forEach { acc ->
+                    acc.vehicleVins.forEach { vin ->
+                        if (acc.label.isNotBlank() && !acc.label.endsWith("(Cloud)")) {
+                            labelsByVin[vin] = acc.label
+                        }
+                    }
+                }
+                val allVins = (localCached.keys + localHistory.keys + localSpecs.keys + remote?.sessionCosts?.keys.orEmpty()).toSet()
+                val allSessionCosts = LinkedHashMap<String, Map<String, SessionCostEntry>>()
+                allVins.forEach { vin ->
+                    val map = SessionCostStore.loadForVin(context, vin)
+                    if (map.isNotEmpty()) allSessionCosts[vin] = map
+                }
+
+                val encryptedKeysBlob = when {
+                    !exportPassphrase.isNullOrBlank() -> {
+                        val keys = repository.exportApiKeysByVin()
+                        if (keys.isNotEmpty()) {
+                            encryptAesGcm(gson.toJson(KeyBundleJson(keys)), exportPassphrase)
+                        } else {
+                            remote?.encryptedKeys
+                        }
+                    }
+                    else -> remote?.encryptedKeys
+                }
+
+                val merged = CloudSyncPayload(
+                    schemaVersion = 1,
+                    updatedAtEpochMs = System.currentTimeMillis(),
+                    cachedVehicles = localCached,
+                    history = localHistory,
+                    specs = localSpecs,
+                    sessionCosts = allSessionCosts,
+                    labelsByVin = labelsByVin,
+                    encryptedKeys = encryptedKeysBlob,
+                )
+
+                writeTextToUri(uri, gson.toJson(merged))
+                val now = System.currentTimeMillis()
+                lastPullEpochMs = now
+                val localKeysCount = repository.exportApiKeysByVin().size
+                val needsPass = remoteHasKeys && decryptedKeys.isEmpty() && localKeysCount == 0
+                val msg = buildString {
+                    append("Synced ${localCached.size} car(s)")
+                    if (decryptedKeys.isNotEmpty()) append(" · imported ${decryptedKeys.size} key(s)")
+                    else if (!exportPassphrase.isNullOrBlank() && encryptedKeysBlob != null) append(" · keys encrypted")
+                }
+                prefs.edit()
+                    .putLong(KEY_LAST_SYNC, now)
+                    .putString(KEY_LAST_MSG, msg)
+                    .putBoolean(KEY_HAS_ENC_KEYS, encryptedKeysBlob != null)
+                    .apply()
+                finish(SyncResult(true, msg, needsPassphraseToImportKeys = needsPass))
+            } catch (e: Exception) {
+                val msg = "Sync failed: ${e.message ?: "could not access file"}"
+                prefs.edit().putString(KEY_LAST_MSG, msg).apply()
+                finish(SyncResult(false, msg))
+            }
+        }
+    }
+
+    override suspend fun pullBeforeRefresh(vin: String, maxAgeMs: Long): CachedVehicle? {
+        val current = _status.value
+        if (!current.isConnected || !current.autoSync) return null
+        val now = System.currentTimeMillis()
+        // Debounce cloud reads to at most once every 30s across rapid multi-VIN refreshes.
+        if (now - lastPullEpochMs > 30_000L) {
+            syncNow()
+        }
+        val cached = repository.allCachedVehicles()[vin] ?: return null
+        val ageMs = System.currentTimeMillis() - cached.state.fetchedAtEpochMs
+        return if (ageMs in 0..maxAgeMs) cached else null
+    }
+
+    override suspend fun pushAfterRefresh(vin: String) {
+        val current = _status.value
+        if (!current.isConnected || !current.autoSync) return
+        syncNow()
+    }
+
+    private fun finish(result: SyncResult): SyncResult {
+        _status.value = loadStatus()
+        return result
+    }
+
+    private fun loadStatus() = SyncStatus(
+        connectedUri = prefs.getString(KEY_URI, null),
+        displayName = prefs.getString(KEY_NAME, null),
+        autoSync = prefs.getBoolean(KEY_AUTO_SYNC, true),
+        lastSyncEpochMs = prefs.getLong(KEY_LAST_SYNC, 0L).takeIf { it > 0L },
+        lastMessage = prefs.getString(KEY_LAST_MSG, null),
+        hasEncryptedKeysInFile = prefs.getBoolean(KEY_HAS_ENC_KEYS, false),
+        isSyncing = false,
+    )
+
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+
+    private fun readTextFromUri(uri: Uri): String? =
+        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+
+    private fun writeTextToUri(uri: Uri, content: String) {
+        context.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter(Charsets.UTF_8)?.use {
+            it.write(content)
+        } ?: error("Cannot open sync file for writing")
+    }
+
+    // --- AES-256-GCM + PBKDF2WithHmacSHA256 for optional encrypted API key backup ---
+
+    private fun encryptAesGcm(plaintext: String, passphrase: String): EncryptedBlob {
+        val rng = SecureRandom()
+        val salt = ByteArray(16).also { rng.nextBytes(it) }
+        val iv = ByteArray(12).also { rng.nextBytes(it) }
+        val key = deriveKey(passphrase, salt)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        return EncryptedBlob(
+            saltB64 = Base64.encodeToString(salt, Base64.NO_WRAP),
+            ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP),
+            ciphertextB64 = Base64.encodeToString(ciphertext, Base64.NO_WRAP),
+        )
+    }
+
+    private fun decryptAesGcm(blob: EncryptedBlob, passphrase: String): String? = runCatching {
+        val salt = Base64.decode(blob.saltB64, Base64.NO_WRAP)
+        val iv = Base64.decode(blob.ivB64, Base64.NO_WRAP)
+        val ciphertext = Base64.decode(blob.ciphertextB64, Base64.NO_WRAP)
+        val key = deriveKey(passphrase, salt)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+    }.getOrNull()
+
+    private fun deriveKey(passphrase: String, salt: ByteArray): SecretKeySpec {
+        val spec = PBEKeySpec(passphrase.toCharArray(), salt, 100_000, 256)
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        return SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
+    }
+
+    data class EncryptedBlob(
+        val saltB64: String,
+        val ivB64: String,
+        val ciphertextB64: String,
+    )
+
+    private data class KeyBundleJson(val keysByVin: Map<String, String> = emptyMap())
+
+    private data class CloudSyncPayload(
+        val schemaVersion: Int = 1,
+        val updatedAtEpochMs: Long = 0L,
+        val cachedVehicles: Map<String, CachedVehicle>? = null,
+        val history: Map<String, List<VehicleSnapshot>>? = null,
+        val specs: Map<String, VehicleSpec>? = null,
+        val sessionCosts: Map<String, Map<String, SessionCostEntry>>? = null,
+        val labelsByVin: Map<String, String>? = null,
+        val encryptedKeys: EncryptedBlob? = null,
+    )
+
+    private companion object {
+        const val PREFS_NAME = "cloud_sync_v1"
+        const val KEY_URI = "sync_uri"
+        const val KEY_NAME = "sync_name"
+        const val KEY_AUTO_SYNC = "auto_sync"
+        const val KEY_LAST_SYNC = "last_sync_ms"
+        const val KEY_LAST_MSG = "last_msg"
+        const val KEY_HAS_ENC_KEYS = "has_enc_keys"
+    }
+}

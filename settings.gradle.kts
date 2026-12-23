@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "better-myskoda"
+rootProject.name = "alara"
 
 include(":app")
 include(":core:common")
