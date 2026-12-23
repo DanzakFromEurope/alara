@@ -284,6 +284,24 @@ fun MetricsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
+                val isEvOrPhev = cached?.state?.let { v ->
+                    v.charging != null ||
+                        v.fuelStatus?.primaryEngine?.engineType == "ELECTRIC" ||
+                        v.fuelStatus?.secondaryEngine?.engineType == "ELECTRIC" ||
+                        v.fuelStatus?.carType?.contains("ELECTRIC", ignoreCase = true) == true ||
+                        v.fuelStatus?.carType?.contains("HYBRID", ignoreCase = true) == true
+                } == true
+                if (isEvOrPhev) {
+                    item(key = "ev-impact-$vin") {
+                        EvImpactCard(
+                            vin = vin,
+                            history = history,
+                            spec = spec,
+                            vehicle = cached?.state,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                }
                 item(key = "trips-$vin") {
                     TripJournalCard(
                         history = history,

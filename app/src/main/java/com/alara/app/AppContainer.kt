@@ -4,6 +4,7 @@ import android.content.Context
 import coil3.ImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.alara.core.common.AppDispatchers
+import com.alara.core.data.GridCarbonClient
 import com.alara.core.data.VehicleRepository
 import com.alara.core.data.WeatherClient
 import com.alara.core.model.ThemeMode
@@ -35,6 +36,7 @@ class AppContainer(context: Context) {
     val historyStore = VehicleHistoryStore(context, dispatchers)
     val specStore = VehicleSpecStore(context, dispatchers)
     val weatherClient = WeatherClient()
+    val gridCarbonClient = GridCarbonClient(dispatchers)
     val vehicleRepository = VehicleRepository(
         accountStore, keyStore, cacheStore, settingsStore, apiFactory, historyStore, specStore,
         weatherClient, dispatchers,

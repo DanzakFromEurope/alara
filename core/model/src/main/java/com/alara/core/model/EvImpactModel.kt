@@ -1,0 +1,188 @@
+package com.alara.core.model
+
+import kotlin.math.max
+
+/**
+ * Physics-based EV environmental & cost impact calculator.
+ *
+ * Uses energy equivalence (1 L petrol = 8.9 kWh chemical energy, ~28% ICE drivetrain
+ * efficiency vs ~88% EV drivetrain efficiency -> ~2.83 kWh EV battery energy per
+ * equivalent liter of petrol at the wheels) so savings adapt automatically to real
+ * driving conditions (city/highway, winter/summer) without guessing a fixed L/100km.
+ */
+object EvImpactCalculator {
+    const val PETROL_KWH_PER_LITER = 8.9
+    const val EV_DRIVETRAIN_EFFICIENCY = 0.88
+    const val ICE_DRIVETRAIN_EFFICIENCY = 0.28
+    const val KWH_PER_EQUIV_LITER = (PETROL_KWH_PER_LITER * ICE_DRIVETRAIN_EFFICIENCY) / EV_DRIVETRAIN_EFFICIENCY // ~2.832
+    const val PETROL_CO2_KG_PER_LITER = 2.31
+    const val BATTERY_MFG_CO2_KG_PER_GROSS_KWH = 85.0
+    const val TREE_CO2_KG_PER_YEAR = 21.0
+
+    /** Sensible default petrol price per liter in the user's selected currency. */
+    fun defaultPetrolPricePerLiter(currency: AppCurrency): Double = when (currency) {
+        AppCurrency.CZK -> 37.5
+        AppCurrency.EUR -> 1.68
+        AppCurrency.USD -> 0.92
+        AppCurrency.GBP -> 1.42
+        AppCurrency.PLN -> 6.40
+        AppCurrency.CHF -> 1.78
+        AppCurrency.SEK -> 17.5
+        AppCurrency.NOK -> 21.0
+        AppCurrency.DKK -> 14.5
+        AppCurrency.HUF -> 610.0
+        AppCurrency.AUD -> 1.85
+        AppCurrency.NZD -> 2.65
+        AppCurrency.ZAR -> 22.5
+    }
+
+    /** Fallback grid CO₂ intensity (g CO₂/kWh) by 2-letter country code when live API is unavailable. */
+    fun defaultGridCo2GPerKwh(countryCode: String?): Double = when (countryCode?.lowercase()) {
+        "cz" -> 390.0
+        "de" -> 350.0
+        "at" -> 110.0
+        "sk" -> 120.0
+        "pl" -> 650.0
+        "fr" -> 55.0
+        "ch" -> 35.0
+        "se" -> 35.0
+        "no" -> 25.0
+        "nl" -> 290.0
+        "be" -> 160.0
+        "it" -> 310.0
+        "es" -> 180.0
+        "gb", "uk" -> 200.0
+        else -> 250.0 // EU average
+    }
+
+    /** Infers an Energy-Charts 2-letter country code from a formatted parking address. */
+    fun inferCountryCode(formattedAddress: String?): String {
+        val lower = formattedAddress?.lowercase().orEmpty()
+        return when {
+            "czech" in lower || "česk" in lower || "praha" in lower || "prague" in lower || "brno" in lower -> "cz"
+            "slovak" in lower || "slovensk" in lower || "bratislava" in lower -> "sk"
+            "germany" in lower || "deutschland" in lower -> "de"
+            "austria" in lower || "österreich" in lower || "wien" in lower || "vienna" in lower -> "at"
+            "poland" in lower || "polska" in lower -> "pl"
+            "france" in lower -> "fr"
+            "switzerland" in lower || "schweiz" in lower || "suisse" in lower -> "ch"
+            "italy" in lower || "italia" in lower -> "it"
+            "spain" in lower || "españa" in lower -> "es"
+            "netherlands" in lower || "nederland" in lower -> "nl"
+            "belgium" in lower || "belgi" in lower -> "be"
+            "sweden" in lower || "sverige" in lower -> "se"
+            "norway" in lower || "norge" in lower -> "no"
+            "denmark" in lower || "danmark" in lower -> "dk"
+            "hungary" in lower || "magyar" in lower -> "hu"
+            else -> "cz"
+        }
+    }
+
+    data class SessionInput(
+        val kwh: Double,
+        val costInHomeCurrency: Double,
+        val gridCo2GPerKwh: Double,
+    )
+
+    data class ImpactSummary(
+        val totalKwh: Double,
+        val trackedKm: Double,
+        /** Raw chemical energy equivalent (L/100 km eq., metric MPGe). */
+        val rawPetrolEqLPer100Km: Double?,
+        /** Real-world equivalent petrol liters needed for the same wheel energy. */
+        val equivalentPetrolLiters: Double,
+        val evCo2Kg: Double,
+        val petrolCo2Kg: Double,
+        val co2SavedKg: Double,
+        val treesEquivalent: Double,
+        val evSpendHome: Double,
+        val petrolSpendHome: Double,
+        val moneySavedHome: Double,
+        val avgGridCo2GPerKwh: Double,
+        val carbonPayback: CarbonPayback?,
+    )
+
+    data class CarbonPayback(
+        val grossBatteryKwh: Double,
+        val batteryDebtKg: Double,
+        val odometerKm: Int,
+        val lifetimeCo2SavedKg: Double,
+        val breakEvenKm: Int,
+        /** 0f..1f+ progress toward paying off battery manufacturing CO₂ debt. */
+        val progress: Float,
+        val isPaidOff: Boolean,
+        val netAheadKg: Double,
+    )
+
+    fun compute(
+        sessions: List<SessionInput>,
+        trackedKm: Double,
+        petrolPricePerLiter: Double,
+        fallbackGridCo2GPerKwh: Double,
+        odometerKm: Int?,
+        grossBatteryKwh: Double?,
+        /** Estimated average kWh/100km used for lifetime payback when tracked sessions are short. */
+        fallbackKwhPer100Km: Double = 16.5,
+    ): ImpactSummary {
+        val totalKwh = sessions.sumOf { it.kwh }
+        val evSpend = sessions.sumOf { it.costInHomeCurrency }
+        val evCo2Kg = sessions.sumOf { (it.kwh * it.gridCo2GPerKwh) / 1000.0 }
+        val avgGrid = if (totalKwh > 0.0) (evCo2Kg * 1000.0) / totalKwh else fallbackGridCo2GPerKwh
+
+        val equivPetrolLiters = totalKwh / KWH_PER_EQUIV_LITER
+        val petrolCo2Kg = equivPetrolLiters * PETROL_CO2_KG_PER_LITER
+        val co2SavedKg = petrolCo2Kg - evCo2Kg
+        val trees = co2SavedKg / TREE_CO2_KG_PER_YEAR
+
+        val petrolSpend = equivPetrolLiters * petrolPricePerLiter
+        val moneySaved = petrolSpend - evSpend
+
+        val rawEqLPer100 = if (trackedKm >= 10.0 && totalKwh > 0.0) {
+            (totalKwh / PETROL_KWH_PER_LITER) / (trackedKm / 100.0)
+        } else {
+            null
+        }
+
+        val payback = if (odometerKm != null && odometerKm > 0 && grossBatteryKwh != null && grossBatteryKwh > 0.0) {
+            val kwhPer100 = if (trackedKm >= 50.0 && totalKwh > 0.0) {
+                (totalKwh / (trackedKm / 100.0)).coerceIn(10.0, 35.0)
+            } else {
+                fallbackKwhPer100Km
+            }
+            val debtKg = grossBatteryKwh * BATTERY_MFG_CO2_KG_PER_GROSS_KWH
+            val evCo2PerKmKg = (kwhPer100 / 100.0) * (avgGrid / 1000.0)
+            val petrolCo2PerKmKg = ((kwhPer100 / 100.0) / KWH_PER_EQUIV_LITER) * PETROL_CO2_KG_PER_LITER
+            val savedPerKmKg = max(0.001, petrolCo2PerKmKg - evCo2PerKmKg)
+            val lifetimeSavedKg = odometerKm * savedPerKmKg
+            val breakEvenKm = (debtKg / savedPerKmKg).toInt()
+            CarbonPayback(
+                grossBatteryKwh = grossBatteryKwh,
+                batteryDebtKg = debtKg,
+                odometerKm = odometerKm,
+                lifetimeCo2SavedKg = lifetimeSavedKg,
+                breakEvenKm = breakEvenKm,
+                progress = (lifetimeSavedKg / debtKg).toFloat(),
+                isPaidOff = lifetimeSavedKg >= debtKg,
+                netAheadKg = lifetimeSavedKg - debtKg,
+            )
+        } else {
+            null
+        }
+
+        return ImpactSummary(
+            totalKwh = totalKwh,
+            trackedKm = trackedKm,
+            rawPetrolEqLPer100Km = rawEqLPer100,
+            equivalentPetrolLiters = equivPetrolLiters,
+            evCo2Kg = evCo2Kg,
+            petrolCo2Kg = petrolCo2Kg,
+            co2SavedKg = co2SavedKg,
+            treesEquivalent = trees,
+            evSpendHome = evSpend,
+            petrolSpendHome = petrolSpend,
+            moneySavedHome = moneySaved,
+            avgGridCo2GPerKwh = avgGrid,
+            carbonPayback = payback,
+        )
+    }
+}
