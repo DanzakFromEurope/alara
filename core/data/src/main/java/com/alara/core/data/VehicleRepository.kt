@@ -513,6 +513,9 @@ class VehicleRepository(
                 if (keyStore.getApiKey(existingAcc.id) == null) {
                     keyStore.saveApiKey(existingAcc.id, apiKey)
                 }
+                if (existingAcc.label.endsWith(" (Cloud)")) {
+                    accountStore.setLabel(existingAcc.id, existingAcc.label.removeSuffix(" (Cloud)"))
+                }
             } else {
                 val id = UUID.randomUUID().toString()
                 val label = labelsByVin[vin] ?: cachedVehicles[vin]?.state?.name ?: vin
@@ -525,6 +528,13 @@ class VehicleRepository(
                         createdAtEpochMs = System.currentTimeMillis(),
                     ),
                 )
+            }
+        }
+
+        // Also clean up "(Cloud)" suffix on any account that already has a local API key.
+        existingAccounts.forEach { acc ->
+            if (acc.label.endsWith(" (Cloud)") && keyStore.getApiKey(acc.id) != null) {
+                accountStore.setLabel(acc.id, acc.label.removeSuffix(" (Cloud)"))
             }
         }
 
