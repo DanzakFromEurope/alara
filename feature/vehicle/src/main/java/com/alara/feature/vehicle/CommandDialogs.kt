@@ -37,6 +37,7 @@ sealed interface CommandDialog {
     data object SetChargeMode : CommandDialog
     data object StartAirConditioning : CommandDialog
     data object StartAuxiliaryHeating : CommandDialog
+    data object StartAuxiliaryVentilation : CommandDialog
     data class SetProfileTarget(val profileId: Long, val profileName: String?) : CommandDialog
 }
 
@@ -127,6 +128,16 @@ fun CommandDialogHost(
             AuxHeatingDialog(
                 vehicle = vehicle,
                 operation = operation("startAuxiliaryHeating"),
+                initialMode = "HEATING",
+                onDismiss = onDismiss,
+                onCommand = onCommand,
+            )
+        }
+        is CommandDialog.StartAuxiliaryVentilation -> {
+            AuxHeatingDialog(
+                vehicle = vehicle,
+                operation = operation("startAuxiliaryHeating"),
+                initialMode = "VENTILATION",
                 onDismiss = onDismiss,
                 onCommand = onCommand,
             )
@@ -286,39 +297,30 @@ private fun AirConditioningDialog(
 private fun AuxHeatingDialog(
     vehicle: VehicleState?,
     operation: VehicleOperation?,
+    initialMode: String = "HEATING",
     onDismiss: () -> Unit,
     onCommand: (VehicleCommand) -> Unit,
 ) {
+    val isVentilation = initialMode.equals("VENTILATION", ignoreCase = true)
     var temp by remember { mutableStateOf((vehicle?.auxiliaryHeating?.targetTemperatureCelsius ?: 22.0).coerceIn(16.0, 30.0)) }
     var minutes by remember { mutableStateOf(((vehicle?.auxiliaryHeating?.durationInSeconds ?: 600L) / 60).toFloat().coerceIn(5f, 60f)) }
-    val needsStartMode = operation?.hasDependentParameter("startMode") == true
-    var startMode by remember { mutableStateOf(if (needsStartMode) "HEATING" else null) }
     var spin by remember { mutableStateOf("") }
     val requiresSpin = operation?.requiresSpin == true
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Start auxiliary heating") },
+        title = { Text(if (isVentilation) "Start ventilation" else "Start auxiliary heating") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TemperatureDial(
-                    value = temp,
-                    range = 16.0..30.0,
-                    onValueChange = { temp = it },
-                    label = "Target temperature",
-                )
+                if (!isVentilation) {
+                    TemperatureDial(
+                        value = temp,
+                        range = 16.0..30.0,
+                        onValueChange = { temp = it },
+                        label = "Target temperature",
+                    )
+                }
                 Text("Duration: ${minutes.roundToInt()} min")
                 Slider(value = minutes, onValueChange = { minutes = it }, valueRange = 5f..60f, steps = 10)
-                if (needsStartMode) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("HEATING", "VENTILATION").forEach { mode ->
-                            FilterChip(
-                                selected = startMode == mode,
-                                onClick = { startMode = mode },
-                                label = { Text(mode.lowercase().replaceFirstChar { it.uppercaseChar() }) },
-                            )
-                        }
-                    }
-                }
                 if (requiresSpin) {
                     AppOutlinedTextField(
                         value = spin,
@@ -339,11 +341,11 @@ private fun AuxHeatingDialog(
                 onClick = {
                     onCommand(
                         VehicleCommand.StartAuxiliaryHeating(
-                            targetTemperatureCelsius = temp.toDouble(),
+                            targetTemperatureCelsius = if (isVentilation) null else temp.toDouble(),
                             durationInSeconds = minutes.roundToInt() * 60,
-                            startMode = startMode,
+                            startMode = initialMode,
                             spin = spin.ifBlank { null },
-                        )
+                        ),
                     )
                 },
             ) { Text("Send") }

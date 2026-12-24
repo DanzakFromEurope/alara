@@ -1585,7 +1585,8 @@ private data class QuickActionItem(
         get() = when (opName) {
             "startAirConditioning", "stopAirConditioning" -> "climate"
             "startAuxiliaryHeating", "stopAuxiliaryHeating" -> "aux_heat"
-            "startActiveVentilation", "stopActiveVentilation" -> "ventilate"
+            "startActiveVentilation", "stopActiveVentilation",
+            "startAuxiliaryVentilation", "stopAuxiliaryVentilation" -> "ventilate"
             "startCharging", "stopCharging" -> "charge"
             "setChargingLimit" -> "limit"
             else -> opName
@@ -1605,7 +1606,8 @@ private fun buildQuickActions(v: VehicleState): List<QuickActionItem> {
     }
 
     val auxRunning = v.auxiliaryHeating?.state?.equals("ON", ignoreCase = true) == true
-    if (auxRunning && "stopAuxiliaryHeating" in opNames) {
+    val auxIsVentilation = v.auxiliaryHeating?.startMode?.equals("VENTILATION", ignoreCase = true) == true
+    if (auxRunning && !auxIsVentilation && "stopAuxiliaryHeating" in opNames) {
         out += QuickActionItem("stopAuxiliaryHeating", "Stop heat", AppIcons.AuxHeating, true, directCommand = VehicleCommand.StopAuxiliaryHeating)
     } else if ("startAuxiliaryHeating" in opNames) {
         out += QuickActionItem("startAuxiliaryHeating", "Aux heat", AppIcons.AuxHeating, false, dialog = CommandDialog.StartAuxiliaryHeating)
@@ -1616,6 +1618,10 @@ private fun buildQuickActions(v: VehicleState): List<QuickActionItem> {
         out += QuickActionItem("stopActiveVentilation", "Stop vent", AppIcons.Air, true, directCommand = VehicleCommand.StopActiveVentilation)
     } else if ("startActiveVentilation" in opNames) {
         out += QuickActionItem("startActiveVentilation", "Ventilate", AppIcons.Air, false, directCommand = VehicleCommand.StartActiveVentilation)
+    } else if (auxRunning && auxIsVentilation && "stopAuxiliaryHeating" in opNames) {
+        out += QuickActionItem("stopAuxiliaryVentilation", "Stop vent", AppIcons.Air, true, directCommand = VehicleCommand.StopAuxiliaryHeating)
+    } else if ("startAuxiliaryHeating" in opNames) {
+        out += QuickActionItem("startAuxiliaryVentilation", "Ventilate", AppIcons.Air, false, dialog = CommandDialog.StartAuxiliaryVentilation)
     }
 
     val charging = v.charging?.state?.equals("CHARGING", ignoreCase = true) == true
