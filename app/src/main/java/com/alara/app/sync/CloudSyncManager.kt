@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
+import com.alara.app.data.ElectricityTariffConfig
+import com.alara.app.data.ElectricityTariffStore
 import com.alara.app.data.EvImpactPrefs
 import com.alara.app.data.EvImpactSettings
 import com.alara.app.data.SessionCostEntry
@@ -213,6 +215,13 @@ class CloudSyncManager(
                             EvImpactPrefs.save(context, remoteEv)
                         }
                     }
+                    // Merge dual-tariff config on initial connect/import when local is still at defaults.
+                    remote.electricityTariff?.let { remoteTariff ->
+                        val localTariff = ElectricityTariffStore.load(context)
+                        if (lastPullEpochMs == 0L && localTariff == ElectricityTariffConfig()) {
+                            ElectricityTariffStore.save(context, remoteTariff)
+                        }
+                    }
                     // Merge Charge Limit presets & virtual limit configs per VIN.
                     remote.chargeLimits.orEmpty().forEach { (vin, remoteCfg) ->
                         val vclPrefs = context.getSharedPreferences("virtual_charge_limit_v1", Context.MODE_PRIVATE)
@@ -281,6 +290,7 @@ class CloudSyncManager(
                 val allServiceLogs = ServiceLogStore.loadAll(context)
                 val allSavedPlaces = SavedPlacesStore.load(context)
                 val allEvImpact = EvImpactPrefs.load(context)
+                val localTariff = ElectricityTariffStore.load(context)
                 val allClimateSchedules = SmartClimateScheduleStore.loadAll(context)
                 val allQuickActionOrders = context
                     .getSharedPreferences("quick_actions_order_v1", Context.MODE_PRIVATE)
@@ -314,6 +324,9 @@ class CloudSyncManager(
                     serviceLogs = allServiceLogs.takeIf { it.isNotEmpty() },
                     savedPlaces = allSavedPlaces.takeIf { it.isNotEmpty() },
                     evImpactSettings = allEvImpact,
+                    electricityTariff = localTariff.takeIf {
+                        it.enabled || it.peakPricePerKwh != null || it.offPeakPricePerKwh != null
+                    },
                     chargeLimits = allChargeLimits.takeIf { it.isNotEmpty() },
                     smartClimateSchedules = allClimateSchedules.takeIf { it.isNotEmpty() },
                     quickActionOrders = allQuickActionOrders.takeIf { it.isNotEmpty() },
@@ -447,6 +460,7 @@ class CloudSyncManager(
         val serviceLogs: List<ServiceEntry>? = null,
         val savedPlaces: List<SavedPlace>? = null,
         val evImpactSettings: EvImpactSettings? = null,
+        val electricityTariff: ElectricityTariffConfig? = null,
         val chargeLimits: Map<String, VirtualChargeLimitConfig>? = null,
         val smartClimateSchedules: Map<String, List<SmartClimateSchedule>>? = null,
         val quickActionOrders: Map<String, String>? = null,

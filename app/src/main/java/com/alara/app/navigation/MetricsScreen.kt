@@ -109,11 +109,13 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.alara.app.data.ElectricityTariffStore
 import com.alara.app.data.ExchangeRateService
 import com.alara.app.data.SessionCostEntry
 import com.alara.app.data.SessionCostStore
@@ -725,6 +727,7 @@ private fun RefuelCostCard(
     var selectedEvent by remember { mutableStateOf<RefuelEvent?>(null) }
     var showAllSessions by remember { mutableStateOf(false) }
     var sessionCosts by remember(vin) { mutableStateOf(SessionCostStore.loadForVin(context, vin)) }
+    var tariffConfig by remember { mutableStateOf(ElectricityTariffStore.load(context)) }
 
     val model = vehicle?.name
     val modelHint = remember(model, accountLabel) {
@@ -736,6 +739,19 @@ private fun RefuelCostCard(
         resolveCapacity(modelHint, spec.tankCapacityLitres, burnsFuel, trim = spec.trim, engine = spec.engine)
     }
     val events = remember(history) { history.refuelEvents(maxEvents = 50) }
+    // Dual-tariff pricing only applies to cars that can charge: a known battery capacity (EV)
+    // or at least one recorded electric session (PHEV).
+    val tariffApplicable = capacity?.unit == CapacityUnit.KWh || events.any { it.isElectric }
+    // Electric sessions without a manual cost entry are priced with the tariff rate for their
+    // time window, falling back to the flat default price.
+    fun defaultPriceFor(ev: RefuelEvent): Double? {
+        if (ev.isElectric && sessionCosts[ev.sessionKey] == null) {
+            return tariffConfig.effectivePriceForSession(ev.startTs, ev.ts) ?: spec.energyPricePerUnit
+        }
+        return spec.energyPricePerUnit
+    }
+    fun isOffPeakSession(ev: RefuelEvent): Boolean =
+        tariffConfig.enabled && ev.isElectric && tariffConfig.isOffPeak((ev.startTs + ev.ts) / 2)
     val calibration = remember(events, sessionCosts, capacity) {
         val calSessions = events.mapNotNull { ev ->
             if (!ev.isElectric) return@mapNotNull null
@@ -782,7 +798,7 @@ private fun RefuelCostCard(
     val last30Km = remember(history) { history.distanceSince(cutoff30d) }
     val recent30Events = remember(events) { events.filter { it.ts >= cutoff30d } }
     // Sum actual 30d spend from per-session overrides (converted with frozen rates), falling back to calibrated/default estimate.
-    val (sessionSpend30d, sessionUnits30d) = remember(recent30Events, sessionCosts, capacity, calibration, spec.energyPricePerUnit) {
+    val (sessionSpend30d, sessionUnits30d) = remember(recent30Events, sessionCosts, capacity, calibration, spec.energyPricePerUnit, tariffConfig) {
         var totalCost = 0.0
         var totalUnits = 0.0
         var anyPriced = false
@@ -796,8 +812,14 @@ private fun RefuelCostCard(
             val units = entry?.actualUnits ?: per100?.let { it * (ev.deltaPercent / 100.0) } ?: continue
             val homeCost = when {
                 entry != null -> units * entry.pricePerUnit * entry.rateToHome
-                spec.energyPricePerUnit != null -> units * spec.energyPricePerUnit!!
-                else -> null
+                else -> {
+                    val price = if (ev.isElectric) {
+                        tariffConfig.effectivePriceForSession(ev.startTs, ev.ts) ?: spec.energyPricePerUnit
+                    } else {
+                        spec.energyPricePerUnit
+                    }
+                    if (price != null) units * price else null
+                }
             } ?: continue
             totalCost += homeCost
             totalUnits += units
@@ -815,6 +837,27 @@ private fun RefuelCostCard(
     val monthlySpend = sessionSpend30d ?: if (costPer100 != null && last30Km > 0) {
         costPer100 * (last30Km / 100.0)
     } else null
+    // Total saved by charging on the off-peak rate instead of the peak rate, across recorded
+    // electric sessions. Sessions with a manual cost entry are skipped — their price overrides
+    // the tariff, so no tariff saving is attributed to them.
+    val (offPeakSavingsTotal, offPeakSessionCount) = remember(events, sessionCosts, capacity, calibration, tariffConfig) {
+        var total = 0.0
+        var count = 0
+        if (tariffConfig.enabled) {
+            for (ev in events) {
+                if (!ev.isElectric) continue
+                if (SessionCostStore.findForEvent(sessionCosts, ev.sessionKey, ev.startTs, ev.ts, ev.isElectric) != null) continue
+                val per100 = calibration.wallKwhPer100For(ev.chargeType) ?: capacity?.value
+                val units = per100?.let { it * (ev.deltaPercent / 100.0) } ?: continue
+                val saved = tariffConfig.offPeakSavings(units, ev.startTs, ev.ts)
+                if (saved > 0.0) {
+                    total += saved
+                    count += 1
+                }
+            }
+        }
+        total to count
+    }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -878,7 +921,8 @@ private fun RefuelCostCard(
                             ev = ev,
                             capacity = capacity,
                             costEntry = sessionCosts[ev.sessionKey],
-                            defaultPrice = spec.energyPricePerUnit,
+                            defaultPrice = defaultPriceFor(ev),
+                            offPeak = isOffPeakSession(ev),
                             homeCurrency = homeCurrency,
                             distUnit = distUnit,
                             onClick = { selectedEvent = ev },
@@ -896,6 +940,18 @@ private fun RefuelCostCard(
                         Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp))
                     }
                 }
+            }
+            if (offPeakSavingsTotal > 0.0) {
+                Spacer(Modifier.height(12.dp))
+                Hairline()
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Off-peak tariff saved ${homeCurrency.format(offPeakSavingsTotal, 0)} " +
+                        "across $offPeakSessionCount night/weekend ${if (offPeakSessionCount == 1) "charge" else "charges"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.primary,
+                )
             }
         }
     }
@@ -943,7 +999,8 @@ private fun RefuelCostCard(
                                     ev = ev,
                                     capacity = capacity,
                                     costEntry = sessionCosts[ev.sessionKey],
-                                    defaultPrice = spec.energyPricePerUnit,
+                                    defaultPrice = defaultPriceFor(ev),
+                                    offPeak = isOffPeakSession(ev),
                                     homeCurrency = homeCurrency,
                                     distUnit = distUnit,
                                     onClick = { selectedEvent = ev },
@@ -1193,6 +1250,19 @@ private fun RefuelCostCard(
             mutableStateOf(spec.energyPricePerUnit?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "")
         }
         val parsed = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+        // Dual-tariff state, re-initialized from the persisted config each time the sheet opens.
+        var tariffEnabled by remember(tariffConfig) { mutableStateOf(tariffConfig.enabled) }
+        var peakText by remember(tariffConfig) {
+            mutableStateOf(tariffConfig.peakPricePerKwh?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "")
+        }
+        var offPeakText by remember(tariffConfig) {
+            mutableStateOf(tariffConfig.offPeakPricePerKwh?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "")
+        }
+        var offPeakStart by remember(tariffConfig) { mutableStateOf(tariffConfig.offPeakStartHour) }
+        var offPeakEnd by remember(tariffConfig) { mutableStateOf(tariffConfig.offPeakEndHour) }
+        var weekendOffPeak by remember(tariffConfig) { mutableStateOf(tariffConfig.weekendAllDayOffPeak) }
+        val peakParsed = peakText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+        val offPeakParsed = offPeakText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showPriceDialog = false },
@@ -1237,6 +1307,83 @@ private fun RefuelCostCard(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                if (tariffApplicable) {
+                    Hairline()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                "Dual-tariff (Off-peak)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                "Cheaper rate for night & weekend charging",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = tariffEnabled,
+                            onCheckedChange = { tariffEnabled = it },
+                        )
+                    }
+                    if (tariffEnabled) {
+                        AppOutlinedTextField(
+                            value = peakText,
+                            onValueChange = { peakText = it },
+                            label = { Text("Peak rate (${homeCurrency.symbol}/kWh)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        AppOutlinedTextField(
+                            value = offPeakText,
+                            onValueChange = { offPeakText = it },
+                            label = { Text("Off-peak rate (${homeCurrency.symbol}/kWh)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        MicroLabel("Off-peak window")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            HourStepper(
+                                label = "Start",
+                                hour = offPeakStart,
+                                onHourChange = { offPeakStart = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                            HourStepper(
+                                label = "End",
+                                hour = offPeakEnd,
+                                onHourChange = { offPeakEnd = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "All-day off-peak on weekends",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                            )
+                            Switch(
+                                checked = weekendOffPeak,
+                                onCheckedChange = { weekendOffPeak = it },
+                            )
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1251,9 +1398,21 @@ private fun RefuelCostCard(
                     Button(
                         onClick = {
                             parsed?.let(onSavePrice)
+                            if (tariffApplicable) {
+                                val updated = tariffConfig.copy(
+                                    enabled = tariffEnabled,
+                                    peakPricePerKwh = peakParsed,
+                                    offPeakPricePerKwh = offPeakParsed,
+                                    offPeakStartHour = offPeakStart,
+                                    offPeakEndHour = offPeakEnd,
+                                    weekendAllDayOffPeak = weekendOffPeak,
+                                )
+                                tariffConfig = updated
+                                ElectricityTariffStore.save(context, updated)
+                            }
                             showPriceDialog = false
                         },
-                        enabled = parsed != null,
+                        enabled = parsed != null || tariffApplicable,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("Save")
@@ -1272,6 +1431,7 @@ private fun RefuelEventRow(
     defaultPrice: Double?,
     homeCurrency: AppCurrency,
     distUnit: DistanceUnit,
+    offPeak: Boolean = false,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1311,13 +1471,32 @@ private fun RefuelEventRow(
                 ev.kmSincePrevious?.let { add("${distUnit.formatDistance(it)} since last") }
             }.joinToString(" · ")
             Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-            costText?.let { cost ->
-                Text(
-                    cost,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = scheme.primary,
-                )
+            if (costText != null || offPeak) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    costText?.let { cost ->
+                        Text(
+                            cost,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.primary,
+                        )
+                    }
+                    if (offPeak) {
+                        Text(
+                            "Off-peak",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(scheme.primary.copy(alpha = 0.12f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                }
             }
         }
         ev.mileageKm?.let {
@@ -1330,6 +1509,51 @@ private fun RefuelEventRow(
             tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
             modifier = Modifier.size(16.dp),
         )
+    }
+}
+
+/** Hour-of-day stepper (0..23, wraps past midnight) for the off-peak window in the price sheet. */
+@Composable
+private fun HourStepper(
+    label: String,
+    hour: Int,
+    onHourChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        MicroLabel(label)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = { onHourChange((hour + 23) % 24) },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    AppIcons.Remove,
+                    contentDescription = "$label one hour earlier",
+                    modifier = Modifier.size(18.dp),
+                    tint = scheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = String.format(Locale.ROOT, "%02d:00", hour),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = { onHourChange((hour + 1) % 24) },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    AppIcons.Add,
+                    contentDescription = "$label one hour later",
+                    modifier = Modifier.size(18.dp),
+                    tint = scheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
