@@ -11,6 +11,9 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.alara.app.AlaraApplication
 import com.alara.app.widget.VehicleWidgetProvider
+import com.alara.core.model.CommandOutcome
+import com.alara.core.model.VehicleCommand
+import com.alara.core.storage.VirtualChargeLimitStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
@@ -47,13 +50,42 @@ class VehicleSyncWorker(
                 SmartAlertManager.evaluate(applicationContext, state, label, history)
 
                 val isCharging = state.charging?.state?.equals("CHARGING", ignoreCase = true) == true
+                // Virtual charge limit: cars without a native setChargingLimit (e.g. the
+                // CitigoE iV) are sent StopCharging once the target SoC is reached.
+                val vcl = if (isCharging) VirtualChargeLimitStore.load(applicationContext, v) else null
+                if (vcl != null && vcl.enabled) {
+                    val soc = state.charging?.batterySocInPercent ?: -1
+                    if (soc >= vcl.targetPercent &&
+                        System.currentTimeMillis() - vcl.lastStoppedAtEpochMs > VCL_RETRIGGER_MS
+                    ) {
+                        val account = accounts.find { v in it.vehicleVins }
+                        if (account != null) {
+                            val outcome = repository.sendCommand(account, v, VehicleCommand.StopCharging)
+                            if (outcome is CommandOutcome.Accepted) {
+                                VirtualChargeLimitStore.markStopped(applicationContext, v)
+                                SmartAlertManager.notifyVirtualChargeLimitReached(
+                                    applicationContext,
+                                    label,
+                                    state.charging?.batterySocInPercent ?: vcl.targetPercent,
+                                    vcl.targetPercent,
+                                )
+                            }
+                        }
+                    }
+                }
                 val isUnlockedParked = alertSettings.unlockedEnabled &&
                     state.status?.overall?.get("locked")?.equals("NO", ignoreCase = true) == true &&
                     state.parkingPosition?.state != "IN_MOTION"
                 if (isCharging || isUnlockedParked) {
+                    // Within 5% of the virtual target, poll faster so the stop lands near it.
+                    val nearVirtualTarget = isCharging && vcl != null && vcl.enabled &&
+                        (state.charging?.batterySocInPercent ?: 0) >= vcl.targetPercent - 5
                     val fastReq = OneTimeWorkRequestBuilder<VehicleSyncWorker>()
                         .setInputData(workDataOf(KEY_VIN to v))
-                        .setInitialDelay(FAST_POLL_MINUTES, TimeUnit.MINUTES)
+                        .setInitialDelay(
+                            if (nearVirtualTarget) VCL_FAST_POLL_MINUTES else FAST_POLL_MINUTES,
+                            TimeUnit.MINUTES,
+                        )
                         .setConstraints(
                             Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
                         )
@@ -81,5 +113,9 @@ class VehicleSyncWorker(
         private const val MAX_RETRIES = 3
         private const val FAST_POLL_MINUTES = 5L
         private const val FAST_POLL_WORK_NAME = "vehicle_fast_poll"
+        /** Poll interval once a virtual charge limit is within 5% of its target SoC. */
+        private const val VCL_FAST_POLL_MINUTES = 2L
+        /** Minimum gap between two virtual-limit StopCharging commands for one VIN. */
+        private const val VCL_RETRIGGER_MS = 15L * 60 * 1000L
     }
 }

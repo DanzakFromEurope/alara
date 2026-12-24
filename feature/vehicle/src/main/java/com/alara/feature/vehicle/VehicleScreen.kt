@@ -85,6 +85,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -121,6 +124,8 @@ import com.alara.core.ui.theme.LocalAppCurrency
 import com.alara.core.ui.theme.LocalDistanceUnit
 import com.alara.core.model.VehicleState
 import com.alara.core.model.VinValidator
+import com.alara.core.storage.VirtualChargeLimitConfig
+import com.alara.core.storage.VirtualChargeLimitStore
 import com.alara.core.model.burnsFuel
 import com.alara.core.model.dailyDistances
 import com.alara.core.model.estimatedConsumptionPer100Km
@@ -185,6 +190,14 @@ fun VehicleScreen(
     var carDroveIn by remember { mutableStateOf(false) }
     // The API has no paint colour, so it is sampled off the render; null until the art is processed.
     val context = LocalContext.current
+    // Virtual charge limit for cars without a native setChargingLimit — per-VIN config.
+    var vclConfig by remember(vin) { mutableStateOf(VirtualChargeLimitStore.load(context, vin)) }
+
+    fun updateVclConfig(updated: VirtualChargeLimitConfig) {
+        vclConfig = updated
+        VirtualChargeLimitStore.save(context, vin, updated)
+    }
+
     var paint by remember(vehicle?.renderUrl) { mutableStateOf<VehiclePaint?>(null) }
     LaunchedEffect(vehicle?.renderUrl) {
         paint = sampledCarPaint(context, vehicle?.renderUrl)
@@ -345,6 +358,11 @@ fun VehicleScreen(
                         } else {
                             null
                         },
+                        virtualLimitTargetPercent = if (isCurrentlyCharging && vclConfig.enabled) {
+                            vclConfig.targetPercent
+                        } else {
+                            null
+                        },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
@@ -384,13 +402,27 @@ fun VehicleScreen(
                     val modelHint = listOfNotNull(v.name, state.accountLabel).joinToString(" ")
                     val fuelCapacity = resolveCapacity(modelHint, state.spec.tankCapacityLitres, v.burnsFuel, trim = state.spec.trim, engine = state.spec.engine)
                     val evCapacity = resolveCapacity(modelHint, state.spec.tankCapacityLitres, burnsFuel = false, trim = state.spec.trim, engine = state.spec.engine)
+                    // Virtual charge limit only fits cars that can stop charging but have no
+                    // native charge limit (e.g. the CitigoE iV).
+                    val operationNames = v.operations.map { it.name }.toSet()
+                    val vclSupported = "stopCharging" in operationNames &&
+                        ("setChargingLimit" !in operationNames || v.charging?.targetSocInPercent == null)
                     v.status?.let { item { StatusSection(it) } }
                     v.odometer?.let { item { OdometerSection(it) } }
                     v.fuelStatus?.let {
                         item { FuelSection(it, fuelCapacity, state.spec.energyPricePerUnit) }
                     }
                     v.charging?.let {
-                        item { ChargingSection(it, evCapacity, state.spec.energyPricePerUnit, state.history) }
+                        item {
+                            ChargingSection(
+                                it,
+                                evCapacity,
+                                state.spec.energyPricePerUnit,
+                                state.history,
+                                virtualLimit = if (vclSupported) vclConfig else null,
+                                onVirtualLimitChange = ::updateVclConfig,
+                            )
+                        }
                     }
                     v.airConditioning?.let { item { AcSection(it, state.outsideTemperatureCelsius) } }
                     v.auxiliaryHeating?.let { item { AuxHeatingSection(it, state.outsideTemperatureCelsius) } }
@@ -586,6 +618,7 @@ private fun VehicleHero(
     accountLabel: String?,
     stats: List<Stat>,
     onShowDetails: (() -> Unit)?,
+    virtualLimitTargetPercent: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -762,6 +795,7 @@ private fun VehicleHero(
                                     charging.chargePowerInKw?.takeIf { it > 0.1 }?.let { kw ->
                                         append(" · ${String.format(java.util.Locale.ROOT, "%.1f", kw)} kW")
                                     }
+                                    virtualLimitTargetPercent?.let { append(" · target $it%") }
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
@@ -1075,6 +1109,8 @@ private fun ChargingSection(
     capacity: VehicleCapacity?,
     energyPricePerUnit: Double?,
     history: List<com.alara.core.model.VehicleSnapshot>,
+    virtualLimit: VirtualChargeLimitConfig? = null,
+    onVirtualLimitChange: (VirtualChargeLimitConfig) -> Unit = {},
 ) {
     SectionCard("Charging", AppIcons.EvStation, c.capturedAtEpochMs) {
         ChargingProgressGauge(charging = c)
@@ -1140,7 +1176,103 @@ private fun ChargingSection(
         KVEnum("Charge mode", c.preferredChargeMode)
         KV("Max current (AC)", c.maxChargeCurrentAcAmpere?.let { "$it A" } ?: c.maxChargeCurrentAc?.let { pretty(it) })
         KV("At saved location", c.isVehicleInSavedLocation?.let { if (it) "Yes" else "No" })
+        if (virtualLimit != null) {
+            Spacer(Modifier.height(10.dp))
+            Hairline()
+            Spacer(Modifier.height(10.dp))
+            VirtualChargeLimitRow(
+                config = virtualLimit,
+                onConfigChange = onVirtualLimitChange,
+            )
+        }
     }
+}
+
+/**
+ * Virtual charge limit toggle + target pill for cars without a native setChargingLimit.
+ * The sync worker polls while charging and sends StopCharging at the target SoC.
+ */
+@Composable
+private fun VirtualChargeLimitRow(
+    config: VirtualChargeLimitConfig,
+    onConfigChange: (VirtualChargeLimitConfig) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var showTargetDialog by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Virtual charge limit",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                "Alara polls while charging and sends Stop charge at target",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        FilterChip(
+            selected = config.enabled,
+            onClick = { showTargetDialog = true },
+            label = { Text("${config.targetPercent}%") },
+        )
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = config.enabled,
+            onCheckedChange = { onConfigChange(config.copy(enabled = it)) },
+        )
+    }
+    if (showTargetDialog) {
+        VirtualChargeLimitTargetDialog(
+            targetPercent = config.targetPercent,
+            onDismiss = { showTargetDialog = false },
+            onSave = { target ->
+                showTargetDialog = false
+                onConfigChange(config.copy(targetPercent = target))
+            },
+        )
+    }
+}
+
+/** Target SoC picker for the virtual charge limit: 50–95% in 5% steps. */
+@Composable
+private fun VirtualChargeLimitTargetDialog(
+    targetPercent: Int,
+    onDismiss: () -> Unit,
+    onSave: (Int) -> Unit,
+) {
+    var target by remember(targetPercent) { mutableStateOf(targetPercent) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Virtual charge limit") },
+        text = {
+            Column {
+                Text("$target%", style = MaterialTheme.typography.titleLarge)
+                Slider(
+                    value = target.toFloat(),
+                    onValueChange = { target = it.roundToInt() },
+                    valueRange = 50f..95f,
+                    steps = 8, // 5% steps between 50% and 95%
+                )
+                Text(
+                    "Alara polls while charging and sends Stop charge at target",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(target) }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 /**

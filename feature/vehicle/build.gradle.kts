@@ -31,6 +31,7 @@ dependencies {
     api(project(":core:model"))
     api(project(":core:data"))
     api(project(":core:ui"))
+    implementation(project(":core:storage"))
 
     api(platform(libs.compose.bom))
     api(libs.compose.runtime)

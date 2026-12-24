@@ -178,6 +178,26 @@ object SmartAlertManager {
         editor.apply()
     }
 
+    /**
+     * Posts a notification after the sync worker stopped charging at the virtual charge
+     * limit target. Same channel and permission gate as the other smart alerts.
+     */
+    fun notifyVirtualChargeLimitReached(
+        context: Context,
+        vehicleLabel: String,
+        socPercent: Int,
+        targetPercent: Int,
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+        postNotification(
+            context = context,
+            id = (vehicleLabel.hashCode() and 0x0FFF) + 5000,
+            title = "$vehicleLabel: charge limit reached",
+            body = "Battery at $socPercent% (target $targetPercent%) — Alara sent Stop charge.",
+        )
+    }
+
     private fun hasNotificationPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
         return ContextCompat.checkSelfPermission(
