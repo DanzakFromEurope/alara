@@ -48,6 +48,12 @@ class VehicleSyncWorker(
                     ?: v
                 val history = repository.historyFor(v).first()
                 SmartAlertManager.evaluate(applicationContext, state, label, history)
+                SmartAlertManager.evaluateServiceReminders(
+                    applicationContext,
+                    v,
+                    label,
+                    state.odometer?.mileageInKm,
+                )
 
                 val isCharging = state.charging?.state?.equals("CHARGING", ignoreCase = true) == true
                 // Virtual charge limit: cars without a native setChargingLimit (e.g. the

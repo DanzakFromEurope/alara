@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,10 +35,12 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -72,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import android.content.Context
 import com.alara.core.common.formatEpochMs
 import com.alara.core.data.VehicleRepository
+import com.alara.core.model.DistanceUnit
 import com.alara.core.ui.components.CardNote
 import com.alara.core.ui.components.Hairline
 import com.alara.core.ui.components.MicroLabel
@@ -84,6 +88,7 @@ import com.alara.core.ui.components.StatStrip
 import com.alara.core.ui.components.StatusPill
 import com.alara.core.ui.components.StatusTone
 import kotlinx.coroutines.launch
+import java.util.Calendar
 import java.util.Locale
 
 /**
@@ -143,6 +148,13 @@ fun ServiceScreen(
         carEntries.mapNotNull { it.mileageKm }.firstOrNull()
     }
     val defaultMileage = listOfNotNull(currentMileage, lastEntryMileage).maxOrNull()
+
+    val reminders = remember(carEntries, currentMileage) {
+        val now = System.currentTimeMillis()
+        carEntries
+            .mapNotNull { computeReminderInfo(it, currentMileage, now) }
+            .sortedBy { it.sortKey }
+    }
 
     val listState = rememberLazyListState()
     Scaffold(
@@ -204,6 +216,15 @@ fun ServiceScreen(
                         )
                     }
 
+                    if (reminders.isNotEmpty()) {
+                        item(key = "reminders") {
+                            UpcomingRemindersCard(
+                                reminders = reminders,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                    }
+
                     item(key = "filters") {
                         ScrollHintRow(
                             fadeColor = MaterialTheme.colorScheme.background,
@@ -249,6 +270,7 @@ fun ServiceScreen(
                         items(visibleEntries, key = { it.id }) { entry ->
                             ServiceEntryCard(
                                 entry = entry,
+                                currentMileageKm = currentMileage,
                                 onToggleResolved = if (entry.category == ServiceCategory.PROBLEM) {
                                     {
                                         val updated = allEntries.map {
@@ -326,12 +348,16 @@ fun ServiceScreen(
 @Composable
 private fun ServiceEntryCard(
     entry: ServiceEntry,
+    currentMileageKm: Long?,
     onToggleResolved: (() -> Unit)?,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val isOpenProblem = entry.category == ServiceCategory.PROBLEM && !entry.resolved
+    val reminderInfo = remember(entry, currentMileageKm) {
+        computeReminderInfo(entry, currentMileageKm, System.currentTimeMillis())
+    }
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -384,12 +410,24 @@ private fun ServiceEntryCard(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 StatusPill(entry.category.label, StatusTone.Neutral)
                 if (entry.category == ServiceCategory.PROBLEM) {
                     StatusPill(
                         if (entry.resolved) "Resolved" else "Open",
                         if (entry.resolved) StatusTone.Active else StatusTone.Alert,
+                    )
+                }
+                reminderInfo?.let { info ->
+                    val distUnit = LocalDistanceUnit.current
+                    Text(
+                        text = reminderBadgeText(info, distUnit),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = reminderBadgeColor(info, scheme),
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
@@ -415,6 +453,8 @@ private fun AddServiceEntrySheet(
     var notes by remember { mutableStateOf("") }
     var mileage by remember { mutableStateOf(defaultMileageKm?.toString().orEmpty()) }
     var cost by remember { mutableStateOf("") }
+    var dueDateEpochMs by remember { mutableStateOf<Long?>(null) }
+    var dueMileage by remember { mutableStateOf("") }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -489,6 +529,82 @@ private fun AddServiceEntrySheet(
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                Hairline()
+
+                Text(
+                    "Next due reminder (optional)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                ScrollHintRow(
+                    fadeColor = MaterialTheme.colorScheme.surface,
+                    horizontalPadding = 0.dp,
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { dueDateEpochMs = addMonthsToNow(6) },
+                        label = { Text("+6 mo") },
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { dueDateEpochMs = addMonthsToNow(12) },
+                        label = { Text("+1 yr") },
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { dueDateEpochMs = addMonthsToNow(24) },
+                        label = { Text("+2 yr") },
+                    )
+                    if (dueDateEpochMs != null) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { dueDateEpochMs = null },
+                            label = { Text("Clear") },
+                        )
+                    }
+                }
+
+                dueDateEpochMs?.let { due ->
+                    Text(
+                        "Due: ${formatEpochMs(due, "d MMM yyyy")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                val baseMileage = mileage.toLongOrNull() ?: defaultMileageKm
+                AppOutlinedTextField(
+                    value = dueMileage,
+                    onValueChange = { s -> dueMileage = s.filter { it.isDigit() } },
+                    label = { Text("Next due odometer (km, optional)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (baseMileage != null) {
+                    ScrollHintRow(
+                        fadeColor = MaterialTheme.colorScheme.surface,
+                        horizontalPadding = 0.dp,
+                    ) {
+                        listOf(10_000L, 15_000L, 30_000L).forEach { delta ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { dueMileage = (baseMileage + delta).toString() },
+                                label = { Text("+${delta / 1000}k") },
+                            )
+                        }
+                        if (dueMileage.isNotBlank()) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { dueMileage = "" },
+                                label = { Text("Clear") },
+                            )
+                        }
+                    }
+                }
             }
 
             Row(
@@ -510,6 +626,8 @@ private fun AddServiceEntrySheet(
                                 title = title.trim(),
                                 notes = notes.trim().takeIf { it.isNotBlank() },
                                 mileageKm = mileage.toLongOrNull(),
+                                dueDateEpochMs = dueDateEpochMs,
+                                dueMileageKm = dueMileage.toLongOrNull(),
                                 cost = cost.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0.0 },
                                 resolved = category != ServiceCategory.PROBLEM,
                             ),
@@ -521,6 +639,215 @@ private fun AddServiceEntrySheet(
                     Text("Save")
                 }
             }
+        }
+    }
+}
+
+/** Computed reminder state for a single service entry. */
+private data class ReminderInfo(
+    val entry: ServiceEntry,
+    val daysLeft: Long?,
+    val kmLeft: Long?,
+    val dateProgress: Float?,
+    val mileageProgress: Float?,
+    val sortKey: Double,
+)
+
+private const val DAY_MS = 86_400_000L
+private const val SOON_DAYS = 14L
+private const val SOON_KM = 500L
+
+/** Returns null when the entry has no due date and no due mileage. */
+private fun computeReminderInfo(
+    entry: ServiceEntry,
+    currentMileageKm: Long?,
+    now: Long,
+): ReminderInfo? {
+    if (entry.dueDateEpochMs == null && entry.dueMileageKm == null) return null
+
+    val daysLeft = entry.dueDateEpochMs?.let { (it - now) / DAY_MS }
+    val kmLeft = if (entry.dueMileageKm != null && currentMileageKm != null) {
+        entry.dueMileageKm - currentMileageKm
+    } else {
+        null
+    }
+
+    val dateProgress = entry.dueDateEpochMs?.let { due ->
+        val total = due - entry.dateEpochMs
+        if (total > 0L) {
+            ((now - entry.dateEpochMs).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+    }
+
+    val mileageProgress = if (entry.dueMileageKm != null && currentMileageKm != null && entry.mileageKm != null) {
+        val total = entry.dueMileageKm - entry.mileageKm
+        if (total > 0L) {
+            ((currentMileageKm - entry.mileageKm).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+    } else {
+        null
+    }
+
+    // Normalise km remaining to "equivalent days" (500 km ≈ 14 days) so date and
+    // mileage urgencies can be compared on one axis; lower = more urgent.
+    val dateKey = daysLeft?.toDouble() ?: Double.MAX_VALUE
+    val kmKey = kmLeft?.let { (it.toDouble() / SOON_KM.toDouble()) * SOON_DAYS.toDouble() }
+        ?: Double.MAX_VALUE
+
+    return ReminderInfo(
+        entry = entry,
+        daysLeft = daysLeft,
+        kmLeft = kmLeft,
+        dateProgress = dateProgress,
+        mileageProgress = mileageProgress,
+        sortKey = minOf(dateKey, kmKey),
+    )
+}
+
+private fun addMonthsToNow(months: Int): Long {
+    val cal = Calendar.getInstance()
+    cal.add(Calendar.MONTH, months)
+    return cal.timeInMillis
+}
+
+private fun daysLeftText(daysLeft: Long): String = when {
+    daysLeft < 0L -> "Overdue by ${-daysLeft}d"
+    daysLeft == 0L -> "Due today"
+    daysLeft <= SOON_DAYS -> "Due in ${daysLeft}d"
+    else -> "In ${daysLeft}d"
+}
+
+private fun kmLeftText(kmLeft: Long, unit: DistanceUnit): String {
+    val formatted = unit.formatDistance(kotlin.math.abs(kmLeft))
+    return if (kmLeft < 0L) "Overdue by $formatted" else "$formatted left"
+}
+
+private fun reminderBadgeText(info: ReminderInfo, unit: DistanceUnit): String {
+    val parts = buildList {
+        info.daysLeft?.let { add(daysLeftText(it)) }
+        info.kmLeft?.let { add(kmLeftText(it, unit)) }
+    }
+    return if (parts.isEmpty()) "Reminder set" else parts.joinToString(" · ")
+}
+
+private fun reminderBadgeColor(info: ReminderInfo, scheme: ColorScheme): Color {
+    val overdue = (info.daysLeft != null && info.daysLeft < 0L) ||
+        (info.kmLeft != null && info.kmLeft < 0L)
+    if (overdue) return scheme.error
+    val soon = (info.daysLeft != null && info.daysLeft <= SOON_DAYS) ||
+        (info.kmLeft != null && info.kmLeft <= SOON_KM)
+    return if (soon) scheme.tertiary else scheme.onSurfaceVariant
+}
+
+@Composable
+private fun UpcomingRemindersCard(
+    reminders: List<ReminderInfo>,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = scheme.surface),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = AppIcons.CalendarMonth,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Upcoming reminders",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            reminders.forEach { info ->
+                ReminderRow(info = info)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReminderRow(
+    info: ReminderInfo,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val distUnit = LocalDistanceUnit.current
+    val entry = info.entry
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    entry.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                Text(
+                    entry.category.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            info.daysLeft?.let { days ->
+                Text(
+                    daysLeftText(days),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = when {
+                        days < 0L -> scheme.error
+                        days <= SOON_DAYS -> scheme.tertiary
+                        else -> scheme.onSurfaceVariant
+                    },
+                )
+            }
+            info.kmLeft?.let { km ->
+                Text(
+                    kmLeftText(km, distUnit),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = when {
+                        km < 0L -> scheme.error
+                        km <= SOON_KM -> scheme.tertiary
+                        else -> scheme.onSurfaceVariant
+                    },
+                )
+            }
+        }
+        val progressValue = info.dateProgress ?: info.mileageProgress
+        if (progressValue != null) {
+            val isOverdue = (info.daysLeft != null && info.daysLeft < 0L) ||
+                (info.kmLeft != null && info.kmLeft < 0L)
+            val isSoon = (info.daysLeft != null && info.daysLeft <= SOON_DAYS) ||
+                (info.kmLeft != null && info.kmLeft <= SOON_KM)
+            LinearProgressIndicator(
+                progress = { progressValue },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp),
+                color = when {
+                    isOverdue -> scheme.error
+                    isSoon -> scheme.tertiary
+                    else -> scheme.primary
+                },
+                trackColor = scheme.outlineVariant.copy(alpha = 0.4f),
+            )
         }
     }
 }

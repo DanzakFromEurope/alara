@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.alara.app.MainActivity
 import com.alara.app.R
 import com.alara.app.data.SessionCostStore
+import com.alara.app.navigation.ServiceLogStore
 import com.alara.core.model.VehicleSnapshot
 import com.alara.core.model.VehicleState
 import com.alara.core.model.refuelEvents
@@ -175,6 +176,83 @@ object SmartAlertManager {
             }
         }
 
+        editor.apply()
+    }
+
+    /**
+     * Evaluates service logbook reminders for one vehicle and posts a local notification
+     * when an entry's due date is within 14 days or its due mileage is within 500 km.
+     * Debounced per entry via PREFS_STATE — notifies once, clears when no longer due.
+     */
+    suspend fun evaluateServiceReminders(
+        context: Context,
+        vin: String,
+        vehicleLabel: String,
+        currentMileageKm: Long?,
+    ) {
+        if (!hasNotificationPermission(context)) return
+        val entries = ServiceLogStore.loadAll(context).filter { it.vin == vin }
+        val reminders = entries.filter { it.dueDateEpochMs != null || it.dueMileageKm != null }
+        if (reminders.isEmpty()) return
+
+        ensureChannel(context)
+        val statePrefs = context.getSharedPreferences(PREFS_STATE, Context.MODE_PRIVATE)
+        val editor = statePrefs.edit()
+        val now = System.currentTimeMillis()
+        val soonMs = 14L * 86_400_000L
+
+        reminders.forEach { entry ->
+            val key = "service_rem_${entry.id}"
+            val daysLeft = entry.dueDateEpochMs?.let { (it - now) / 86_400_000L }
+            val kmLeft = if (entry.dueMileageKm != null && currentMileageKm != null) {
+                entry.dueMileageKm - currentMileageKm
+            } else {
+                null
+            }
+
+            val dateDueSoon = entry.dueDateEpochMs != null &&
+                (entry.dueDateEpochMs - now) <= soonMs
+            val mileageDueSoon = kmLeft != null && kmLeft <= 500L
+            val isDue = dateDueSoon || mileageDueSoon
+
+            if (isDue) {
+                if (!statePrefs.getBoolean(key, false)) {
+                    val message = buildString {
+                        append(entry.title)
+                        append(" — ")
+                        val parts = buildList {
+                            daysLeft?.let { d ->
+                                add(
+                                    when {
+                                        d < 0L -> "overdue by ${-d} days"
+                                        d == 0L -> "due today"
+                                        else -> "due in $d days"
+                                    },
+                                )
+                            }
+                            kmLeft?.let { k ->
+                                add(
+                                    when {
+                                        k < 0L -> "overdue by ${-k} km"
+                                        else -> "$k km left"
+                                    },
+                                )
+                            }
+                        }
+                        append(parts.joinToString(" · "))
+                    }
+                    postNotification(
+                        context = context,
+                        id = (entry.id.hashCode() and 0x0FFF) + 7000,
+                        title = "$vehicleLabel · Service due",
+                        body = message,
+                    )
+                    editor.putBoolean(key, true)
+                }
+            } else {
+                editor.remove(key)
+            }
+        }
         editor.apply()
     }
 

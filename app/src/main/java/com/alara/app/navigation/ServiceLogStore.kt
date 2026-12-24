@@ -24,6 +24,8 @@ data class ServiceEntry(
     val notes: String? = null,
     val dateEpochMs: Long = System.currentTimeMillis(),
     val mileageKm: Long? = null,
+    val dueDateEpochMs: Long? = null,
+    val dueMileageKm: Long? = null,
     val cost: Double? = null,
     val resolved: Boolean = true,
 )
@@ -54,6 +56,8 @@ object ServiceLogStore {
                             notes = obj.optString("notes").takeIf { it.isNotBlank() },
                             dateEpochMs = obj.optLong("dateEpochMs", System.currentTimeMillis()),
                             mileageKm = if (obj.has("mileageKm")) obj.optLong("mileageKm") else null,
+                            dueDateEpochMs = if (obj.has("dueDateEpochMs")) obj.optLong("dueDateEpochMs") else null,
+                            dueMileageKm = if (obj.has("dueMileageKm")) obj.optLong("dueMileageKm") else null,
                             cost = if (obj.has("cost")) obj.optDouble("cost") else null,
                             resolved = obj.optBoolean("resolved", true),
                         ),
@@ -75,6 +79,8 @@ object ServiceLogStore {
                     if (!e.notes.isNullOrBlank()) put("notes", e.notes)
                     put("dateEpochMs", e.dateEpochMs)
                     e.mileageKm?.let { put("mileageKm", it) }
+                    e.dueDateEpochMs?.let { put("dueDateEpochMs", it) }
+                    e.dueMileageKm?.let { put("dueMileageKm", it) }
                     e.cost?.let { put("cost", it) }
                     put("resolved", e.resolved)
                 },
