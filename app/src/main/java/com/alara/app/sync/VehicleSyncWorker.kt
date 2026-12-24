@@ -52,8 +52,9 @@ class VehicleSyncWorker(
                 val isCharging = state.charging?.state?.equals("CHARGING", ignoreCase = true) == true
                 // Virtual charge limit: cars without a native setChargingLimit (e.g. the
                 // CitigoE iV) are sent StopCharging once the target SoC is reached.
+                // A target of 100% means "charge to full naturally" — no early stop.
                 val vcl = if (isCharging) VirtualChargeLimitStore.load(applicationContext, v) else null
-                if (vcl != null && vcl.enabled) {
+                if (vcl != null && vcl.enabled && vcl.targetPercent < 100) {
                     val soc = state.charging?.batterySocInPercent ?: -1
                     if (soc >= vcl.targetPercent &&
                         System.currentTimeMillis() - vcl.lastStoppedAtEpochMs > VCL_RETRIGGER_MS
@@ -79,6 +80,7 @@ class VehicleSyncWorker(
                 if (isCharging || isUnlockedParked) {
                     // Within 5% of the virtual target, poll faster so the stop lands near it.
                     val nearVirtualTarget = isCharging && vcl != null && vcl.enabled &&
+                        vcl.targetPercent < 100 &&
                         (state.charging?.batterySocInPercent ?: 0) >= vcl.targetPercent - 5
                     val fastReq = OneTimeWorkRequestBuilder<VehicleSyncWorker>()
                         .setInputData(workDataOf(KEY_VIN to v))

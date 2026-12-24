@@ -124,6 +124,7 @@ import com.alara.core.ui.theme.LocalAppCurrency
 import com.alara.core.ui.theme.LocalDistanceUnit
 import com.alara.core.model.VehicleState
 import com.alara.core.model.VinValidator
+import com.alara.core.storage.ChargeLimitPreset
 import com.alara.core.storage.VirtualChargeLimitConfig
 import com.alara.core.storage.VirtualChargeLimitStore
 import com.alara.core.model.burnsFuel
@@ -177,6 +178,7 @@ fun VehicleScreen(
     var showReorderActionsDialog by remember { mutableStateOf(false) }
     var refuelPromptEvent by remember { mutableStateOf<RefuelEvent?>(null) }
     var confirmStopCharging by remember { mutableStateOf(false) }
+    var showManagePresetsDialog by remember { mutableStateOf(false) }
 
     fun dispatchCommand(command: VehicleCommand) {
         if (command is VehicleCommand.StopCharging) {
@@ -205,6 +207,12 @@ fun VehicleScreen(
 
     // Prompt once when a newly finished refuel/recharge event appears in local history (within 24h).
     val isCurrentlyCharging = vehicle?.charging?.state?.equals("CHARGING", ignoreCase = true) == true
+    // Charge limit support: native setChargingLimit (official) or stopCharging-based virtual limit.
+    val operationNames = vehicle?.operations?.map { it.name }?.toSet().orEmpty()
+    val supportsNativeLimit = "setChargingLimit" in operationNames &&
+        vehicle?.charging?.targetSocInPercent != null
+    val supportsVirtualLimit = "stopCharging" in operationNames && !supportsNativeLimit
+    val supportsChargeLimit = supportsNativeLimit || supportsVirtualLimit
     LaunchedEffect(vin, vehicle != null, state.history.size, isCurrentlyCharging) {
         if (vehicle == null) return@LaunchedEffect
         val latest = state.history.refuelEvents(maxEvents = 1).firstOrNull() ?: return@LaunchedEffect
@@ -358,8 +366,12 @@ fun VehicleScreen(
                         } else {
                             null
                         },
-                        virtualLimitTargetPercent = if (isCurrentlyCharging && vclConfig.enabled) {
-                            vclConfig.targetPercent
+                        chargeLimitTargetPercent = if (isCurrentlyCharging) {
+                            when {
+                                supportsNativeLimit -> vehicle?.charging?.targetSocInPercent
+                                vclConfig.enabled && vclConfig.targetPercent < 100 -> vclConfig.targetPercent
+                                else -> null
+                            }
                         } else {
                             null
                         },
@@ -402,11 +414,6 @@ fun VehicleScreen(
                     val modelHint = listOfNotNull(v.name, state.accountLabel).joinToString(" ")
                     val fuelCapacity = resolveCapacity(modelHint, state.spec.tankCapacityLitres, v.burnsFuel, trim = state.spec.trim, engine = state.spec.engine)
                     val evCapacity = resolveCapacity(modelHint, state.spec.tankCapacityLitres, burnsFuel = false, trim = state.spec.trim, engine = state.spec.engine)
-                    // Virtual charge limit only fits cars that can stop charging but have no
-                    // native charge limit (e.g. the CitigoE iV).
-                    val operationNames = v.operations.map { it.name }.toSet()
-                    val vclSupported = "stopCharging" in operationNames &&
-                        ("setChargingLimit" !in operationNames || v.charging?.targetSocInPercent == null)
                     v.status?.let { item { StatusSection(it) } }
                     v.odometer?.let { item { OdometerSection(it) } }
                     v.fuelStatus?.let {
@@ -419,8 +426,13 @@ fun VehicleScreen(
                                 evCapacity,
                                 state.spec.energyPricePerUnit,
                                 state.history,
-                                virtualLimit = if (vclSupported) vclConfig else null,
-                                onVirtualLimitChange = ::updateVclConfig,
+                                chargeLimitConfig = if (supportsChargeLimit) vclConfig else null,
+                                supportsNativeLimit = supportsNativeLimit,
+                                supportsVirtualLimit = supportsVirtualLimit,
+                                pendingCommand = state.pendingCommand,
+                                onConfigChange = ::updateVclConfig,
+                                onSendCommand = ::dispatchCommand,
+                                onManagePresets = { showManagePresetsDialog = true },
                             )
                         }
                     }
@@ -458,7 +470,7 @@ fun VehicleScreen(
                         if ("startCharging" in quickOpNames || "stopCharging" in quickOpNames) {
                             add("startCharging"); add("stopCharging")
                         }
-                        if ("setChargingLimit" in quickOpNames) {
+                        if ("setChargingLimit" in quickOpNames || supportsNativeLimit) {
                             add("setChargingLimit")
                         }
                         if (v.chargingProfiles != null) {
@@ -536,6 +548,13 @@ fun VehicleScreen(
                         onClick = { confirmStopCharging = false },
                     ) { Text("Cancel") }
                 },
+            )
+        }
+        if (showManagePresetsDialog) {
+            ManageChargeLimitPresetsDialog(
+                config = vclConfig,
+                onConfigChange = ::updateVclConfig,
+                onDismiss = { showManagePresetsDialog = false },
             )
         }
         refuelPromptEvent?.let { event ->
@@ -618,7 +637,7 @@ private fun VehicleHero(
     accountLabel: String?,
     stats: List<Stat>,
     onShowDetails: (() -> Unit)?,
-    virtualLimitTargetPercent: Int? = null,
+    chargeLimitTargetPercent: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -795,7 +814,7 @@ private fun VehicleHero(
                                     charging.chargePowerInKw?.takeIf { it > 0.1 }?.let { kw ->
                                         append(" · ${String.format(java.util.Locale.ROOT, "%.1f", kw)} kW")
                                     }
-                                    virtualLimitTargetPercent?.let { append(" · target $it%") }
+                                    chargeLimitTargetPercent?.let { append(" · target $it%") }
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
@@ -1109,8 +1128,13 @@ private fun ChargingSection(
     capacity: VehicleCapacity?,
     energyPricePerUnit: Double?,
     history: List<com.alara.core.model.VehicleSnapshot>,
-    virtualLimit: VirtualChargeLimitConfig? = null,
-    onVirtualLimitChange: (VirtualChargeLimitConfig) -> Unit = {},
+    chargeLimitConfig: VirtualChargeLimitConfig? = null,
+    supportsNativeLimit: Boolean = false,
+    supportsVirtualLimit: Boolean = false,
+    pendingCommand: VehicleCommand? = null,
+    onConfigChange: (VirtualChargeLimitConfig) -> Unit = {},
+    onSendCommand: (VehicleCommand) -> Unit = {},
+    onManagePresets: () -> Unit = {},
 ) {
     SectionCard("Charging", AppIcons.EvStation, c.capturedAtEpochMs) {
         ChargingProgressGauge(charging = c)
@@ -1176,98 +1200,291 @@ private fun ChargingSection(
         KVEnum("Charge mode", c.preferredChargeMode)
         KV("Max current (AC)", c.maxChargeCurrentAcAmpere?.let { "$it A" } ?: c.maxChargeCurrentAc?.let { pretty(it) })
         KV("At saved location", c.isVehicleInSavedLocation?.let { if (it) "Yes" else "No" })
-        if (virtualLimit != null) {
+        if (chargeLimitConfig != null) {
             Spacer(Modifier.height(10.dp))
             Hairline()
             Spacer(Modifier.height(10.dp))
-            VirtualChargeLimitRow(
-                config = virtualLimit,
-                onConfigChange = onVirtualLimitChange,
+            ChargeLimitSection(
+                config = chargeLimitConfig,
+                nativeTargetPercent = c.targetSocInPercent,
+                supportsNativeLimit = supportsNativeLimit,
+                supportsVirtualLimit = supportsVirtualLimit,
+                pendingCommand = pendingCommand,
+                onConfigChange = onConfigChange,
+                onSendCommand = onSendCommand,
+                onManagePresets = onManagePresets,
             )
         }
     }
 }
 
 /**
- * Virtual charge limit toggle + target pill for cars without a native setChargingLimit.
- * The sync worker polls while charging and sends StopCharging at the target SoC.
+ * Unified charge limit UI for both native (setChargingLimit) and virtual (stopCharging)
+ * cars. Named presets are shared via [VirtualChargeLimitConfig]; on native cars tapping
+ * a preset also dispatches SetChargingLimit, on virtual cars it arms the sync worker.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VirtualChargeLimitRow(
+private fun ChargeLimitSection(
     config: VirtualChargeLimitConfig,
+    nativeTargetPercent: Int?,
+    supportsNativeLimit: Boolean,
+    supportsVirtualLimit: Boolean,
+    pendingCommand: VehicleCommand?,
     onConfigChange: (VirtualChargeLimitConfig) -> Unit,
+    onSendCommand: (VehicleCommand) -> Unit,
+    onManagePresets: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    var showTargetDialog by remember { mutableStateOf(false) }
+    val activeTarget = if (supportsNativeLimit) {
+        nativeTargetPercent
+    } else if (config.enabled) {
+        config.targetPercent
+    } else {
+        null
+    }
+    // Header row: title + active target % + enable switch (virtual only).
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                "Virtual charge limit",
+                "Charge limit",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
             )
-            Text(
-                "Alara polls while charging and sends Stop charge at target",
-                style = MaterialTheme.typography.labelSmall,
-                color = scheme.onSurfaceVariant,
+            activeTarget?.let {
+                Text(
+                    "Target $it%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (supportsVirtualLimit) {
+            Switch(
+                checked = config.enabled,
+                onCheckedChange = { onConfigChange(config.copy(enabled = it)) },
             )
         }
-        Spacer(Modifier.width(8.dp))
+    }
+    Spacer(Modifier.height(8.dp))
+    // One-tap preset chips + manage chip.
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        config.presets.forEach { preset ->
+            val isActive = if (supportsNativeLimit) {
+                nativeTargetPercent == preset.targetPercent
+            } else {
+                config.enabled && config.activePresetId == preset.id
+            }
+            val isPending = pendingCommand is VehicleCommand.SetChargingLimit &&
+                pendingCommand.targetSocInPercent == preset.targetPercent
+            FilterChip(
+                selected = isActive,
+                enabled = pendingCommand == null,
+                onClick = {
+                    if (supportsNativeLimit) {
+                        onConfigChange(config.copy(
+                            activePresetId = preset.id,
+                            targetPercent = preset.targetPercent,
+                        ))
+                        onSendCommand(VehicleCommand.SetChargingLimit(preset.targetPercent))
+                    } else {
+                        onConfigChange(config.copy(
+                            activePresetId = preset.id,
+                            targetPercent = preset.targetPercent,
+                            enabled = preset.targetPercent < 100,
+                        ))
+                    }
+                },
+                label = {
+                    if (isPending) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("${preset.name} · ${preset.targetPercent}%")
+                    }
+                },
+            )
+        }
         FilterChip(
-            selected = config.enabled,
-            onClick = { showTargetDialog = true },
-            label = { Text("${config.targetPercent}%") },
-        )
-        Spacer(Modifier.width(8.dp))
-        Switch(
-            checked = config.enabled,
-            onCheckedChange = { onConfigChange(config.copy(enabled = it)) },
+            selected = false,
+            onClick = onManagePresets,
+            label = { Text("Edit") },
+            leadingIcon = { Icon(AppIcons.Edit, null, Modifier.size(16.dp)) },
         )
     }
-    if (showTargetDialog) {
-        VirtualChargeLimitTargetDialog(
-            targetPercent = config.targetPercent,
-            onDismiss = { showTargetDialog = false },
-            onSave = { target ->
-                showTargetDialog = false
-                onConfigChange(config.copy(targetPercent = target))
+    if (supportsVirtualLimit) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Unofficial limit — Alara polls while charging and sends Stop charge at target.",
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** Manage presets: rename, change %, set default (star), delete, add new. */
+@Composable
+private fun ManageChargeLimitPresetsDialog(
+    config: VirtualChargeLimitConfig,
+    onConfigChange: (VirtualChargeLimitConfig) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var editingPreset by remember { mutableStateOf<ChargeLimitPreset?>(null) }
+    var showAddDialog by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Charge limit presets") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                config.presets.forEach { preset ->
+                    val isDefault = preset.id == config.defaultPresetId
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = { onConfigChange(config.copy(defaultPresetId = preset.id)) },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                if (isDefault) AppIcons.Star else AppIcons.StarBorder,
+                                contentDescription = if (isDefault) "Default preset" else "Set as default",
+                                tint = if (isDefault) scheme.primary else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                preset.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                "${preset.targetPercent}%" + if (isDefault) " · Default" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = { editingPreset = preset },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(AppIcons.Edit, "Edit preset", Modifier.size(16.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                val newPresets = config.presets.filter { it.id != preset.id }
+                                onConfigChange(config.copy(
+                                    presets = newPresets,
+                                    activePresetId = if (config.activePresetId == preset.id) null else config.activePresetId,
+                                    defaultPresetId = if (isDefault) {
+                                        newPresets.firstOrNull()?.id ?: "daily"
+                                    } else {
+                                        config.defaultPresetId
+                                    },
+                                ))
+                            },
+                            enabled = config.presets.size > 1,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(AppIcons.Delete, "Delete preset", Modifier.size(16.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    onClick = { showAddDialog = true },
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                ) {
+                    Icon(AppIcons.Add, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add preset")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+    )
+
+    editingPreset?.let { preset ->
+        EditChargeLimitPresetDialog(
+            preset = preset,
+            onDismiss = { editingPreset = null },
+            onSave = { updated ->
+                editingPreset = null
+                onConfigChange(config.copy(
+                    presets = config.presets.map { if (it.id == updated.id) updated else it },
+                    targetPercent = if (config.activePresetId == updated.id) {
+                        updated.targetPercent
+                    } else {
+                        config.targetPercent
+                    },
+                ))
+            },
+        )
+    }
+
+    if (showAddDialog) {
+        EditChargeLimitPresetDialog(
+            preset = null,
+            onDismiss = { showAddDialog = false },
+            onSave = { newPreset ->
+                showAddDialog = false
+                onConfigChange(config.copy(presets = config.presets + newPreset))
             },
         )
     }
 }
 
-/** Target SoC picker for the virtual charge limit: 50–95% in 5% steps. */
+/** Create or edit a named preset: name field + 50–100% slider in 5% steps. */
 @Composable
-private fun VirtualChargeLimitTargetDialog(
-    targetPercent: Int,
+private fun EditChargeLimitPresetDialog(
+    preset: ChargeLimitPreset?,
     onDismiss: () -> Unit,
-    onSave: (Int) -> Unit,
+    onSave: (ChargeLimitPreset) -> Unit,
 ) {
-    var target by remember(targetPercent) { mutableStateOf(targetPercent) }
+    var name by remember(preset?.id) { mutableStateOf(preset?.name ?: "") }
+    var target by remember(preset?.id) { mutableStateOf(preset?.targetPercent ?: 80) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Virtual charge limit") },
+        title = { Text(if (preset == null) "Add preset" else "Edit preset") },
         text = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AppOutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Text("$target%", style = MaterialTheme.typography.titleLarge)
                 Slider(
                     value = target.toFloat(),
                     onValueChange = { target = it.roundToInt() },
-                    valueRange = 50f..95f,
-                    steps = 8, // 5% steps between 50% and 95%
-                )
-                Text(
-                    "Alara polls while charging and sends Stop charge at target",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    valueRange = 50f..100f,
+                    steps = 9, // 5% steps between 50% and 100%
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(target) }) { Text("Save") }
+            TextButton(
+                enabled = name.isNotBlank(),
+                onClick = {
+                    onSave(ChargeLimitPreset(
+                        id = preset?.id ?: "custom_${System.currentTimeMillis()}",
+                        name = name.trim(),
+                        targetPercent = target,
+                    ))
+                },
+            ) { Text("Save") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
