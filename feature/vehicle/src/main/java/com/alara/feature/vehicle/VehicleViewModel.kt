@@ -113,11 +113,9 @@ class VehicleViewModel(
             try {
                 when (val outcome = repository.sendCommand(account, vin, command)) {
                     is CommandOutcome.Accepted -> {
-                        state = state.copy(pendingCommand = null, snackbar = "${command.label()} — sent")
-                        viewModelScope.launch {
-                            delay(COMMAND_SETTLE_DELAY_MS)
-                            refresh()
-                        }
+                        state = state.copy(snackbar = "${command.label()} — sent")
+                        delay(COMMAND_SETTLE_DELAY_MS)
+                        refresh()
                     }
                     is CommandOutcome.Rejected ->
                         state = state.copy(pendingCommand = null, snackbar = outcome.error.toUserMessage())
