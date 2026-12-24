@@ -1716,11 +1716,29 @@ private fun ReorderQuickActionsDialog(
     var slotWidthPx by remember { mutableStateOf(1f) }
     val latestOrdered by androidx.compose.runtime.rememberUpdatedState(ordered)
 
-    AlertDialog(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Reorder quick actions") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = scheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    "Reorder quick actions",
+                    style = MaterialTheme.typography.titleLarge,
+                )
                 Text(
                     "Drag the buttons left or right to arrange them for this car.",
                     style = MaterialTheme.typography.bodySmall,
@@ -1728,7 +1746,7 @@ private fun ReorderQuickActionsDialog(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ordered.forEach { action ->
                         val isDragged = draggedSlotId == action.slotId
@@ -1737,7 +1755,7 @@ private fun ReorderQuickActionsDialog(
                             color = if (isDragged || action.active) scheme.primaryContainer else scheme.surfaceContainerLow,
                             border = BorderStroke(
                                 if (isDragged) 1.5.dp else 1.dp,
-                                if (isDragged) scheme.primary else scheme.outlineVariant.copy(alpha = 0.7f),
+                                if (isDragged) scheme.primary else if (action.active) scheme.primary.copy(alpha = 0.5f) else scheme.outlineVariant.copy(alpha = 0.7f),
                             ),
                             shadowElevation = if (isDragged) 8.dp else 0.dp,
                             modifier = Modifier
@@ -1749,8 +1767,8 @@ private fun ReorderQuickActionsDialog(
                                 .graphicsLayer {
                                     if (isDragged) {
                                         translationX = dragOffsetX
-                                        scaleX = 1.06f
-                                        scaleY = 1.06f
+                                        scaleX = 1.05f
+                                        scaleY = 1.05f
                                     }
                                 }
                                 .pointerInput(action.slotId) {
@@ -1796,7 +1814,7 @@ private fun ReorderQuickActionsDialog(
                                 },
                         ) {
                             Column(
-                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
+                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -1804,11 +1822,11 @@ private fun ReorderQuickActionsDialog(
                                     imageVector = action.icon,
                                     contentDescription = action.label,
                                     tint = if (isDragged || action.active) scheme.onPrimaryContainer else scheme.primary,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
                                 Text(
                                     text = action.label,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = if (isDragged || action.active) scheme.onPrimaryContainer else scheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1817,18 +1835,20 @@ private fun ReorderQuickActionsDialog(
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onReset) { Text("Reset") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = onDismiss) { Text("Cancel") }
+                        TextButton(onClick = { onSave(ordered.map { it.slotId }) }) { Text("Save") }
+                    }
+                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(ordered.map { it.slotId }) }) { Text("Save") }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = onReset) { Text("Reset") }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-            }
-        },
-    )
+        }
+    }
 }
 
 private fun formatDateTime(epochMs: Long): String =
