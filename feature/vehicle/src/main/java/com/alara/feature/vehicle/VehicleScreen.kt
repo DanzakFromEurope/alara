@@ -1286,6 +1286,14 @@ private fun ChargeLimitSection(
             FilterChip(
                 selected = isActive,
                 enabled = pendingCommand == null,
+                border = if (isPending) {
+                    BorderStroke(1.5.dp, scheme.primary)
+                } else {
+                    androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+                        enabled = pendingCommand == null,
+                        selected = isActive,
+                    )
+                },
                 onClick = {
                     if (supportsNativeLimit) {
                         onConfigChange(config.copy(
@@ -1301,12 +1309,16 @@ private fun ChargeLimitSection(
                         ))
                     }
                 },
+                leadingIcon = if (isPending) {
+                    { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = scheme.primary) }
+                } else {
+                    null
+                },
                 label = {
-                    if (isPending) {
-                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text("${preset.name} · ${preset.targetPercent}%")
-                    }
+                    Text(
+                        "${preset.name} · ${preset.targetPercent}%",
+                        color = if (isPending) scheme.primary else androidx.compose.ui.graphics.Color.Unspecified,
+                    )
                 },
             )
         }
