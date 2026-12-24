@@ -1,6 +1,8 @@
 package com.alara.feature.vehicle
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,8 +16,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -34,12 +39,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -368,25 +376,18 @@ private fun SmartClimateEditorDialog(
                 )
 
                 MicroLabel("Time")
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    TimeStepButton("-15m") { adjustTime(-15) }
-                    TimeStepButton("-5m") { adjustTime(-5) }
-                    Text(
-                        formatTime(hour, minute),
-                        style = MaterialTheme.typography.titleLarge,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TimeStepButton("+5m") { adjustTime(5) }
-                    TimeStepButton("+15m") { adjustTime(15) }
-                }
+                ScrollableTimePicker(
+                    hour = hour,
+                    minute = minute,
+                    onHourChange = { hour = it },
+                    onMinuteChange = { minute = it },
+                )
 
                 MicroLabel("Repeat")
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     DAY_CHIP_LABELS.forEach { (day, label) ->
                         DayToggleChip(
                             label = label,
@@ -401,29 +402,33 @@ private fun SmartClimateEditorDialog(
                     TextButton(onClick = { days = emptySet() }) { Text("Once") }
                 }
 
-                MicroLabel("Action")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (supportsAirConditioning) {
-                        FilterChip(
-                            selected = actionType == ClimateActionType.AIR_CONDITIONING,
-                            onClick = { actionType = ClimateActionType.AIR_CONDITIONING },
-                            label = { Text("Climate") },
-                        )
-                    }
-                    if (supportsAuxiliaryHeating) {
-                        FilterChip(
-                            selected = actionType == ClimateActionType.AUXILIARY_HEATING,
-                            onClick = { actionType = ClimateActionType.AUXILIARY_HEATING },
-                            label = { Text("Aux heat") },
-                        )
-                        FilterChip(
-                            selected = actionType == ClimateActionType.VENTILATION,
-                            onClick = { actionType = ClimateActionType.VENTILATION },
-                            label = { Text("Ventilate") },
-                        )
+                val supportedActionCount =
+                    (if (supportsAirConditioning) 1 else 0) + (if (supportsAuxiliaryHeating) 2 else 0)
+                if (supportedActionCount > 1) {
+                    MicroLabel("Action")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (supportsAirConditioning) {
+                            FilterChip(
+                                selected = actionType == ClimateActionType.AIR_CONDITIONING,
+                                onClick = { actionType = ClimateActionType.AIR_CONDITIONING },
+                                label = { Text("Climate") },
+                            )
+                        }
+                        if (supportsAuxiliaryHeating) {
+                            FilterChip(
+                                selected = actionType == ClimateActionType.AUXILIARY_HEATING,
+                                onClick = { actionType = ClimateActionType.AUXILIARY_HEATING },
+                                label = { Text("Aux heat") },
+                            )
+                            FilterChip(
+                                selected = actionType == ClimateActionType.VENTILATION,
+                                onClick = { actionType = ClimateActionType.VENTILATION },
+                                label = { Text("Ventilate") },
+                            )
+                        }
                     }
                 }
                 if (actionType != ClimateActionType.VENTILATION) {
@@ -573,12 +578,119 @@ private fun SmartClimateEditorDialog(
 }
 
 @Composable
-private fun TimeStepButton(label: String, onClick: () -> Unit) {
-    TextButton(
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+private fun ScrollableTimePicker(
+    hour: Int,
+    minute: Int,
+    onHourChange: (Int) -> Unit,
+    onMinuteChange: (Int) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val itemHeight = 40.dp
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Text(label, style = MaterialTheme.typography.labelMedium)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(itemHeight * 3)
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(itemHeight)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(scheme.primaryContainer.copy(alpha = 0.65f)),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                TimeWheelColumn(
+                    count = 24,
+                    selected = hour,
+                    itemHeight = itemHeight,
+                    onSelectedChange = onHourChange,
+                    modifier = Modifier.width(88.dp),
+                )
+                Text(
+                    ":",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+                TimeWheelColumn(
+                    count = 60,
+                    selected = minute,
+                    itemHeight = itemHeight,
+                    onSelectedChange = onMinuteChange,
+                    modifier = Modifier.width(88.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeWheelColumn(
+    count: Int,
+    selected: Int,
+    itemHeight: androidx.compose.ui.unit.Dp,
+    onSelectedChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val repeatFactor = 200
+    val baseOffset = (repeatFactor / 2) * count
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = baseOffset + selected)
+    val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
+
+    val centerIndex by remember {
+        derivedStateOf {
+            val idx = listState.firstVisibleItemIndex +
+                if (listState.firstVisibleItemScrollOffset > 40) 1 else 0
+            ((idx % count) + count) % count
+        }
+    }
+    LaunchedEffect(centerIndex) {
+        if (centerIndex != selected) onSelectedChange(centerIndex)
+    }
+
+    LazyColumn(
+        state = listState,
+        flingBehavior = flingBehavior,
+        contentPadding = PaddingValues(vertical = itemHeight),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.height(itemHeight * 3),
+    ) {
+        items(count * repeatFactor) { index ->
+            val value = index % count
+            val isSelected = value == centerIndex
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(itemHeight),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = String.format(Locale.ROOT, "%02d", value),
+                    style = if (isSelected) {
+                        MaterialTheme.typography.headlineSmall
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    },
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                    modifier = Modifier.alpha(if (isSelected) 1f else 0.45f),
+                )
+            }
+        }
     }
 }
 
