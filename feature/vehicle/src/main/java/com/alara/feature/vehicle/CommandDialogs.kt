@@ -3,17 +3,28 @@ package com.alara.feature.vehicle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import com.alara.core.ui.components.AppOutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -28,6 +40,9 @@ import androidx.compose.ui.unit.dp
 import com.alara.core.model.VehicleCommand
 import com.alara.core.model.VehicleOperation
 import com.alara.core.model.VehicleState
+import com.alara.core.ui.components.AppOutlinedTextField
+import com.alara.core.ui.components.Hairline
+import com.alara.core.ui.theme.AppIcons
 import kotlin.math.roundToInt
 
 /** Which parameter dialog is open on the vehicle screen. */
@@ -93,6 +108,10 @@ fun CommandDialogHost(
                 // The car reports no charge modes (e.g. the Citigo) — nothing to pick.
                 AlertDialog(
                     onDismissRequest = onDismiss,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    shape = RoundedCornerShape(24.dp),
                     title = { Text("Charge mode") },
                     text = {
                         Text(
@@ -171,6 +190,7 @@ private fun SocSliderDialog(
     onConfirm = onConfirm,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SliderDialog(
     title: String,
@@ -182,29 +202,72 @@ private fun SliderDialog(
     onConfirm: (Float) -> Unit,
 ) {
     var value by remember(title) { mutableStateOf(initial) }
-    AlertDialog(
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                Text(value.formatWith(unit), style = MaterialTheme.typography.titleLarge)
-                Slider(
-                    value = value,
-                    onValueChange = { value = it },
-                    valueRange = valueRange,
-                    steps = steps,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    AppIcons.BatteryChargingFull,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
                 )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(value) }) { Text("Send") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+            Hairline()
+
+            Text(value.formatWith(unit), style = MaterialTheme.typography.titleLarge)
+            Slider(
+                value = value,
+                onValueChange = { value = it },
+                valueRange = valueRange,
+                steps = steps,
+            )
+
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = { onConfirm(value) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Send")
+                }
+            }
+        }
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OptionListDialog(
     title: String,
@@ -214,10 +277,41 @@ private fun OptionListDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    AlertDialog(
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    AppIcons.EvStation,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Hairline()
+
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 options.forEach { option ->
                     val pretty = option.split('_').joinToString(" ") { it.lowercase().replaceFirstChar { c -> c.uppercaseChar() } }
@@ -229,14 +323,19 @@ private fun OptionListDialog(
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+
+            Spacer(Modifier.height(4.dp))
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Cancel")
+            }
+        }
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AirConditioningDialog(
     vehicle: VehicleState?,
@@ -250,10 +349,41 @@ private fun AirConditioningDialog(
     var withoutExternalPower by remember {
         mutableStateOf(vehicle?.airConditioning?.withoutExternalPower == true)
     }
-    AlertDialog(
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Start climate control") },
-        text = {
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    AppIcons.Thermostat,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    "Start climate control",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Hairline()
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TemperatureDial(
                     value = target,
@@ -274,25 +404,37 @@ private fun AirConditioningDialog(
                     Switch(checked = withoutExternalPower, onCheckedChange = { withoutExternalPower = it })
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onCommand(
-                        VehicleCommand.StartAirConditioning(
-                            targetTemperatureCelsius = target,
-                            withoutExternalPower = if (withoutExternalPower) true else null,
-                        ),
-                    )
-                },
-            ) { Text("Start") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = {
+                        onCommand(
+                            VehicleCommand.StartAirConditioning(
+                                targetTemperatureCelsius = target,
+                                withoutExternalPower = if (withoutExternalPower) true else null,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Start")
+                }
+            }
+        }
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AuxHeatingDialog(
     vehicle: VehicleState?,
@@ -306,10 +448,42 @@ private fun AuxHeatingDialog(
     var minutes by remember { mutableStateOf(((vehicle?.auxiliaryHeating?.durationInSeconds ?: 600L) / 60).toFloat().coerceIn(5f, 60f)) }
     var spin by remember { mutableStateOf("") }
     val requiresSpin = operation?.requiresSpin == true
-    AlertDialog(
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(if (isVentilation) "Start ventilation" else "Start auxiliary heating") },
-        text = {
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    if (isVentilation) AppIcons.Air else AppIcons.AuxHeating,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    if (isVentilation) "Start ventilation" else "Start auxiliary heating",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Hairline()
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!isVentilation) {
                     TemperatureDial(
@@ -334,26 +508,37 @@ private fun AuxHeatingDialog(
                     )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !requiresSpin || spin.isNotBlank(),
-                onClick = {
-                    onCommand(
-                        VehicleCommand.StartAuxiliaryHeating(
-                            targetTemperatureCelsius = if (isVentilation) null else temp.toDouble(),
-                            durationInSeconds = minutes.roundToInt() * 60,
-                            startMode = initialMode,
-                            spin = spin.ifBlank { null },
-                        ),
-                    )
-                },
-            ) { Text("Send") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    enabled = !requiresSpin || spin.isNotBlank(),
+                    onClick = {
+                        onCommand(
+                            VehicleCommand.StartAuxiliaryHeating(
+                                targetTemperatureCelsius = if (isVentilation) null else temp.toDouble(),
+                                durationInSeconds = minutes.roundToInt() * 60,
+                                startMode = initialMode,
+                                spin = spin.ifBlank { null },
+                            ),
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Send")
+                }
+            }
+        }
+    }
 }
 
 private fun Float.formatWith(unit: String): String {

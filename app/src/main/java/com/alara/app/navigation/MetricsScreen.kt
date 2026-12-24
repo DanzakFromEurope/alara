@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,7 +44,7 @@ import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import com.alara.core.ui.components.AppOutlinedTextField
@@ -1006,6 +1007,7 @@ private fun RefuelCostCard(
         ModalBottomSheet(
             onDismissRequest = { selectedEvent = null },
             sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
         ) {
             Column(
                 modifier = Modifier
@@ -1191,10 +1193,41 @@ private fun RefuelCostCard(
             mutableStateOf(spec.energyPricePerUnit?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "")
         }
         val parsed = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
-        AlertDialog(
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
             onDismissRequest = { showPriceDialog = false },
-            title = { Text("Default price per 1 $unit") },
-            text = {
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        AppIcons.LocalGasStation,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        "Default price per 1 $unit",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Hairline()
+
                 AppOutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
@@ -1203,22 +1236,31 @@ private fun RefuelCostCard(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        parsed?.let(onSavePrice)
-                        showPriceDialog = false
-                    },
-                    enabled = parsed != null,
+
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Save")
+                    OutlinedButton(
+                        onClick = { showPriceDialog = false },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = {
+                            parsed?.let(onSavePrice)
+                            showPriceDialog = false
+                        },
+                        enabled = parsed != null,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Save")
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPriceDialog = false }) { Text("Cancel") }
-            },
-        )
+            }
+        }
     }
 }
 

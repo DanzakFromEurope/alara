@@ -12,21 +12,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -441,7 +447,7 @@ private fun Co2BarRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun EvImpactSettingsDialog(
     current: EvImpactSettings,
@@ -463,89 +469,130 @@ private fun EvImpactSettingsDialog(
         mutableStateOf(current.customGridCo2GPerKwh.roundToInt().toString())
     }
 
-    AlertDialog(
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("EV impact assumptions") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    AppIcons.EvStation,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    "EV impact assumptions",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Hairline()
+
+            AppOutlinedTextField(
+                value = petrolText,
+                onValueChange = { petrolText = it },
+                label = { Text("Petrol price ($currencySymbol / L)") },
+                placeholder = { Text(String.format(Locale.ROOT, "%.2f (default)", defaultPetrolPrice)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            AppOutlinedTextField(
+                value = dieselText,
+                onValueChange = { dieselText = it },
+                label = { Text("Diesel price ($currencySymbol / L)") },
+                placeholder = { Text(String.format(Locale.ROOT, "%.2f (default)", defaultDieselPrice)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            MicroLabel("Electricity carbon source")
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FilterChip(
+                    selected = gridMode == EvImpactSettings.MODE_AUTO,
+                    onClick = { gridMode = EvImpactSettings.MODE_AUTO },
+                    label = { Text("Live (${countryCode.uppercase()})") },
+                )
+                FilterChip(
+                    selected = gridMode == EvImpactSettings.MODE_SOLAR,
+                    onClick = { gridMode = EvImpactSettings.MODE_SOLAR },
+                    label = { Text("Solar (0 g)") },
+                )
+                FilterChip(
+                    selected = gridMode == EvImpactSettings.MODE_EU,
+                    onClick = { gridMode = EvImpactSettings.MODE_EU },
+                    label = { Text("EU avg (250 g)") },
+                )
+                FilterChip(
+                    selected = gridMode == EvImpactSettings.MODE_CUSTOM,
+                    onClick = { gridMode = EvImpactSettings.MODE_CUSTOM },
+                    label = { Text("Custom") },
+                )
+            }
+            if (gridMode == EvImpactSettings.MODE_CUSTOM) {
                 AppOutlinedTextField(
-                    value = petrolText,
-                    onValueChange = { petrolText = it },
-                    label = { Text("Petrol price ($currencySymbol / L)") },
-                    placeholder = { Text(String.format(Locale.ROOT, "%.2f (default)", defaultPetrolPrice)) },
+                    value = customCo2Text,
+                    onValueChange = { customCo2Text = it },
+                    label = { Text("Grid intensity (g CO₂ / kWh)") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                AppOutlinedTextField(
-                    value = dieselText,
-                    onValueChange = { dieselText = it },
-                    label = { Text("Diesel price ($currencySymbol / L)") },
-                    placeholder = { Text(String.format(Locale.ROOT, "%.2f (default)", defaultDieselPrice)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                MicroLabel("Electricity carbon source")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
                 ) {
-                    FilterChip(
-                        selected = gridMode == EvImpactSettings.MODE_AUTO,
-                        onClick = { gridMode = EvImpactSettings.MODE_AUTO },
-                        label = { Text("Live (${countryCode.uppercase()})") },
-                    )
-                    FilterChip(
-                        selected = gridMode == EvImpactSettings.MODE_SOLAR,
-                        onClick = { gridMode = EvImpactSettings.MODE_SOLAR },
-                        label = { Text("Solar (0 g)") },
-                    )
-                    FilterChip(
-                        selected = gridMode == EvImpactSettings.MODE_EU,
-                        onClick = { gridMode = EvImpactSettings.MODE_EU },
-                        label = { Text("EU avg (250 g)") },
-                    )
-                    FilterChip(
-                        selected = gridMode == EvImpactSettings.MODE_CUSTOM,
-                        onClick = { gridMode = EvImpactSettings.MODE_CUSTOM },
-                        label = { Text("Custom") },
-                    )
+                    Text("Cancel")
                 }
-                if (gridMode == EvImpactSettings.MODE_CUSTOM) {
-                    AppOutlinedTextField(
-                        value = customCo2Text,
-                        onValueChange = { customCo2Text = it },
-                        label = { Text("Grid intensity (g CO₂ / kWh)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                Button(
+                    onClick = {
+                        val parsedPrice = petrolText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+                        val parsedDiesel = dieselText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+                        val parsedCo2 = customCo2Text.trim().toDoubleOrNull()?.coerceIn(0.0, 1500.0)
+                            ?: current.customGridCo2GPerKwh
+                        onSave(
+                            current.copy(
+                                petrolPriceOverride = parsedPrice,
+                                dieselPriceOverride = parsedDiesel,
+                                gridMode = gridMode,
+                                customGridCo2GPerKwh = parsedCo2,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Save")
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val parsedPrice = petrolText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
-                    val parsedDiesel = dieselText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
-                    val parsedCo2 = customCo2Text.trim().toDoubleOrNull()?.coerceIn(0.0, 1500.0)
-                        ?: current.customGridCo2GPerKwh
-                    onSave(
-                        current.copy(
-                            petrolPriceOverride = parsedPrice,
-                            dieselPriceOverride = parsedDiesel,
-                            gridMode = gridMode,
-                            customGridCo2GPerKwh = parsedCo2,
-                        ),
-                    )
-                },
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+        }
+    }
 }
 
 private fun formatCo2(kg: Double): String {

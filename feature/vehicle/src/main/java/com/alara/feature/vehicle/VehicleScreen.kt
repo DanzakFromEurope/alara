@@ -3,7 +3,7 @@ package com.alara.feature.vehicle
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -67,6 +68,7 @@ import com.alara.core.model.refuelEvents
 import com.alara.core.model.recentChargePowerKw
 import java.util.Locale
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,6 +84,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -549,6 +552,10 @@ fun VehicleScreen(
         if (confirmStopCharging) {
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { confirmStopCharging = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                shape = RoundedCornerShape(24.dp),
                 title = { Text("Stop charging?") },
                 text = { Text("This will stop the active charging session on your car.") },
                 confirmButton = {
@@ -1367,6 +1374,7 @@ private fun ChargeLimitSection(
 }
 
 /** Manage presets: rename, change %, set default (star), delete, add new. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ManageChargeLimitPresetsDialog(
     config: VirtualChargeLimitConfig,
@@ -1377,10 +1385,40 @@ private fun ManageChargeLimitPresetsDialog(
     var editingPreset by remember { mutableStateOf<ChargeLimitPreset?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Charge limit presets") },
-        text = {
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    AppIcons.BatteryChargingFull,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    "Charge limit presets",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Hairline()
+
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 config.presets.forEach { preset ->
                     val isDefault = preset.id == config.defaultPresetId
@@ -1447,11 +1485,27 @@ private fun ManageChargeLimitPresetsDialog(
                     Text("Add preset")
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
-        },
-    )
+
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Done")
+                }
+            }
+        }
+    }
 
     editingPreset?.let { preset ->
         EditChargeLimitPresetDialog(
@@ -1484,6 +1538,7 @@ private fun ManageChargeLimitPresetsDialog(
 }
 
 /** Create or edit a named preset: name field + 50–100% slider in 5% steps. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditChargeLimitPresetDialog(
     preset: ChargeLimitPreset?,
@@ -1492,43 +1547,84 @@ private fun EditChargeLimitPresetDialog(
 ) {
     var name by remember(preset?.id) { mutableStateOf(preset?.name ?: "") }
     var target by remember(preset?.id) { mutableStateOf(preset?.targetPercent ?: 80) }
-    AlertDialog(
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(if (preset == null) "Add preset" else "Edit preset") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AppOutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    if (preset == null) AppIcons.Add else AppIcons.Edit,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
                 )
-                Text("$target%", style = MaterialTheme.typography.titleLarge)
-                Slider(
-                    value = target.toFloat(),
-                    onValueChange = { target = it.roundToInt() },
-                    valueRange = 50f..100f,
-                    steps = 9, // 5% steps between 50% and 100%
+                Text(
+                    if (preset == null) "Add preset" else "Edit preset",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
                 )
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank(),
-                onClick = {
-                    onSave(ChargeLimitPreset(
-                        id = preset?.id ?: "custom_${System.currentTimeMillis()}",
-                        name = name.trim(),
-                        targetPercent = target,
-                    ))
-                },
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+            Hairline()
+
+            AppOutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text("$target%", style = MaterialTheme.typography.titleLarge)
+            Slider(
+                value = target.toFloat(),
+                onValueChange = { target = it.roundToInt() },
+                valueRange = 50f..100f,
+                steps = 9, // 5% steps between 50% and 100%
+            )
+
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        onSave(ChargeLimitPreset(
+                            id = preset?.id ?: "custom_${System.currentTimeMillis()}",
+                            name = name.trim(),
+                            targetPercent = target,
+                        ))
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Save")
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -1576,6 +1672,7 @@ private fun CarDetailsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
             modifier = Modifier
@@ -1718,6 +1815,10 @@ private fun CarDetailsBottomSheet(
                 if (confirmResetCal) {
                     AlertDialog(
                         onDismissRequest = { confirmResetCal = false },
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        shape = RoundedCornerShape(24.dp),
                         title = { Text("Reset battery calibration?") },
                         text = {
                             Text("Future battery health and kWh estimates will only use charges after today. Your charging history and saved costs won't be deleted.")
@@ -2092,6 +2193,7 @@ private fun QuickActionsBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReorderQuickActionsDialog(
     actions: List<QuickActionItem>,
@@ -2107,145 +2209,162 @@ private fun ReorderQuickActionsDialog(
     var slotWidthPx by remember { mutableStateOf(1f) }
     val latestOrdered by androidx.compose.runtime.rememberUpdatedState(ordered)
 
-    androidx.compose.ui.window.Dialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Surface(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-            shape = MaterialTheme.shapes.extraLarge,
-            color = scheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Icon(
+                    AppIcons.Edit,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
                 Text(
                     "Reorder quick actions",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    "Drag the buttons left or right to arrange them for this car.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-                var rowWidthPx by remember { mutableStateOf(1f) }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { coords ->
-                            if (coords.size.width > 0) rowWidthPx = coords.size.width.toFloat()
-                        }
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = { startOffset ->
-                                    val list = latestOrdered
-                                    if (list.isEmpty()) return@detectDragGestures
-                                    val slotW = (rowWidthPx / list.size).coerceAtLeast(1f)
-                                    slotWidthPx = slotW
-                                    val idx = (startOffset.x / slotW).toInt().coerceIn(0, list.lastIndex)
-                                    draggedSlotId = list[idx].slotId
-                                    dragOffsetX = 0f
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                },
-                                onDragEnd = {
-                                    draggedSlotId = null
-                                    dragOffsetX = 0f
-                                },
-                                onDragCancel = {
-                                    draggedSlotId = null
-                                    dragOffsetX = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val activeId = draggedSlotId ?: return@detectDragGestures
-                                    dragOffsetX += dragAmount.x
-                                    val curList = latestOrdered
-                                    val curIdx = curList.indexOfFirst { it.slotId == activeId }
-                                    if (curIdx >= 0) {
-                                        val slotW = (rowWidthPx / curList.size).coerceAtLeast(1f)
-                                        val threshold = slotW * 0.5f
-                                        if (dragOffsetX > threshold && curIdx < curList.lastIndex) {
-                                            val next = curList.toMutableList()
-                                            val moved = next.removeAt(curIdx)
-                                            next.add(curIdx + 1, moved)
-                                            ordered = next
-                                            dragOffsetX -= slotW
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        } else if (dragOffsetX < -threshold && curIdx > 0) {
-                                            val next = curList.toMutableList()
-                                            val moved = next.removeAt(curIdx)
-                                            next.add(curIdx - 1, moved)
-                                            ordered = next
-                                            dragOffsetX += slotW
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                    }
-                                },
-                            )
-                        },
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ordered.forEach { action ->
-                        val isDragged = draggedSlotId == action.slotId
-                        Surface(
-                            shape = MaterialTheme.shapes.large,
-                            color = if (isDragged || action.active) scheme.primaryContainer else scheme.surfaceContainerLow,
-                            border = when {
-                                isDragged -> BorderStroke(1.5.dp, scheme.primary)
-                                action.active -> null
-                                else -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f))
+                TextButton(onClick = onReset) { Text("Reset") }
+            }
+            Hairline()
+            Text(
+                "Drag the buttons left or right to arrange them for this car.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            var rowWidthPx by remember { mutableStateOf(1f) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        if (coords.size.width > 0) rowWidthPx = coords.size.width.toFloat()
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { startOffset ->
+                                val list = latestOrdered
+                                if (list.isEmpty()) return@detectHorizontalDragGestures
+                                val slotW = (rowWidthPx / list.size).coerceAtLeast(1f)
+                                slotWidthPx = slotW
+                                val idx = (startOffset.x / slotW).toInt().coerceIn(0, list.lastIndex)
+                                draggedSlotId = list[idx].slotId
+                                dragOffsetX = 0f
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             },
-                            shadowElevation = if (isDragged) 8.dp else 0.dp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .zIndex(if (isDragged) 2f else 0f)
-                                .graphicsLayer {
-                                    if (isDragged) {
-                                        translationX = dragOffsetX
-                                        scaleX = 1.05f
-                                        scaleY = 1.05f
+                            onDragEnd = {
+                                draggedSlotId = null
+                                dragOffsetX = 0f
+                            },
+                            onDragCancel = {
+                                draggedSlotId = null
+                                dragOffsetX = 0f
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val activeId = draggedSlotId ?: return@detectHorizontalDragGestures
+                                dragOffsetX += dragAmount
+                                val curList = latestOrdered
+                                val curIdx = curList.indexOfFirst { it.slotId == activeId }
+                                if (curIdx >= 0) {
+                                    val slotW = (rowWidthPx / curList.size).coerceAtLeast(1f)
+                                    val threshold = slotW * 0.5f
+                                    if (dragOffsetX > threshold && curIdx < curList.lastIndex) {
+                                        val next = curList.toMutableList()
+                                        val moved = next.removeAt(curIdx)
+                                        next.add(curIdx + 1, moved)
+                                        ordered = next
+                                        dragOffsetX -= slotW
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (dragOffsetX < -threshold && curIdx > 0) {
+                                        val next = curList.toMutableList()
+                                        val moved = next.removeAt(curIdx)
+                                        next.add(curIdx - 1, moved)
+                                        ordered = next
+                                        dragOffsetX += slotW
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
-                                },
+                                }
+                            },
+                        )
+                    },
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ordered.forEach { action ->
+                    val isDragged = draggedSlotId == action.slotId
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = if (isDragged || action.active) scheme.primaryContainer else scheme.surfaceContainerLow,
+                        border = when {
+                            isDragged -> BorderStroke(1.5.dp, scheme.primary)
+                            action.active -> null
+                            else -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f))
+                        },
+                        shadowElevation = if (isDragged) 8.dp else 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .zIndex(if (isDragged) 2f else 0f)
+                            .graphicsLayer {
+                                if (isDragged) {
+                                    translationX = dragOffsetX
+                                    scaleX = 1.05f
+                                    scaleY = 1.05f
+                                }
+                            },
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = action.icon,
-                                    contentDescription = action.label,
-                                    tint = if (isDragged || action.active) scheme.onPrimaryContainer else scheme.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Text(
-                                    text = action.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isDragged || action.active) scheme.onPrimaryContainer else scheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            Icon(
+                                imageVector = action.icon,
+                                contentDescription = action.label,
+                                tint = if (isDragged || action.active) scheme.onPrimaryContainer else scheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = action.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isDragged || action.active) scheme.onPrimaryContainer else scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
                 ) {
-                    TextButton(onClick = onReset) { Text("Reset") }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = onDismiss) { Text("Cancel") }
-                        TextButton(onClick = { onSave(ordered.map { it.slotId }) }) { Text("Save") }
-                    }
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = { onSave(ordered.map { it.slotId }) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Save")
                 }
             }
         }
@@ -2257,6 +2376,7 @@ private fun formatDateTime(epochMs: Long): String =
         .withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochMilli(epochMs))
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RefuelPricePromptDialog(
     event: RefuelEvent,
@@ -2275,62 +2395,101 @@ private fun RefuelPricePromptDialog(
     val parsedPrice = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
     val parsedUnits = unitsText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
     val unitsInvalid = unitsText.isNotBlank() && parsedUnits == null
-    AlertDialog(
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("$kind detected (+${event.deltaPercent.roundToInt()}%)") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "Save the price per 1 $unit ($currencySymbol) for this session (${event.fromPercent.roundToInt()}% → ${event.toPercent.roundToInt()}%).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                AppOutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    label = { Text("Price per 1 $unit ($currencySymbol)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                AppOutlinedTextField(
-                    value = unitsText,
-                    onValueChange = { unitsText = it },
-                    label = { Text("Amount charged ($unit, optional)") },
-                    placeholder = {
-                        Text(
-                            estimatedUnits?.let { "Est. ${String.format(Locale.ROOT, "%.1f", it)} $unit" }
-                                ?: "Actual $unit billed",
-                        )
-                    },
-                    supportingText = {
-                        Text(
-                            if (unitsInvalid) {
-                                "Enter a valid number or leave blank for estimate"
-                            } else {
-                                "Leave blank to use estimate, or enter charger's reported $unit"
-                            },
-                        )
-                    },
-                    isError = unitsInvalid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { parsedPrice?.let { onSave(it, parsedUnits) } },
-                enabled = parsedPrice != null && !unitsInvalid,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("Save")
+                Icon(
+                    if (event.isElectric) AppIcons.EvStation else AppIcons.LocalGasStation,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    "$kind detected (+${event.deltaPercent.roundToInt()}%)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Not now") }
-        },
-    )
+            Hairline()
+
+            Text(
+                "Save the price per 1 $unit ($currencySymbol) for this session (${event.fromPercent.roundToInt()}% → ${event.toPercent.roundToInt()}%).",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            AppOutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Price per 1 $unit ($currencySymbol)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            AppOutlinedTextField(
+                value = unitsText,
+                onValueChange = { unitsText = it },
+                label = { Text("Amount charged ($unit, optional)") },
+                placeholder = {
+                    Text(
+                        estimatedUnits?.let { "Est. ${String.format(Locale.ROOT, "%.1f", it)} $unit" }
+                            ?: "Actual $unit billed",
+                    )
+                },
+                supportingText = {
+                    Text(
+                        if (unitsInvalid) {
+                            "Enter a valid number or leave blank for estimate"
+                        } else {
+                            "Leave blank to use estimate, or enter charger's reported $unit"
+                        },
+                    )
+                },
+                isError = unitsInvalid,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Not now")
+                }
+                Button(
+                    onClick = { parsedPrice?.let { onSave(it, parsedUnits) } },
+                    enabled = parsedPrice != null && !unitsInvalid,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Save")
+                }
+            }
+        }
+    }
 }
 
 /** How far back the snapshot-slope power estimate looks for a charging trend. */

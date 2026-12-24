@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,7 +42,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.TextButton
 import com.alara.core.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -276,6 +276,10 @@ fun ServiceScreen(
     pendingDelete?.let { entry ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(24.dp),
             title = { Text("Delete entry?") },
             text = {
                 Text(
@@ -416,6 +420,7 @@ private fun AddServiceEntrySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
             modifier = Modifier
@@ -432,7 +437,7 @@ private fun AddServiceEntrySheet(
                 Text("New logbook entry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
 
                 ScrollHintRow(
-                    fadeColor = BottomSheetDefaults.ContainerColor,
+                    fadeColor = MaterialTheme.colorScheme.surface,
                     horizontalPadding = 0.dp,
                 ) {
                     ServiceCategory.entries.forEach { cat ->
