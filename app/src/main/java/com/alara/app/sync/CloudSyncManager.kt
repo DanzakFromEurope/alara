@@ -5,8 +5,14 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
+import com.alara.app.data.EvImpactPrefs
+import com.alara.app.data.EvImpactSettings
 import com.alara.app.data.SessionCostEntry
 import com.alara.app.data.SessionCostStore
+import com.alara.app.navigation.SavedPlace
+import com.alara.app.navigation.SavedPlacesStore
+import com.alara.app.navigation.ServiceEntry
+import com.alara.app.navigation.ServiceLogStore
 import com.alara.core.data.CloudSyncHook
 import com.alara.core.data.VehicleRepository
 import com.alara.core.model.AppCurrency
@@ -15,6 +21,10 @@ import com.alara.core.model.DistanceUnit
 import com.alara.core.model.VehicleSnapshot
 import com.alara.core.model.VehicleSpec
 import com.alara.core.storage.SettingsStore
+import com.alara.core.storage.SmartClimateSchedule
+import com.alara.core.storage.SmartClimateScheduleStore
+import com.alara.core.storage.VirtualChargeLimitConfig
+import com.alara.core.storage.VirtualChargeLimitStore
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import kotlinx.coroutines.Dispatchers
@@ -178,6 +188,70 @@ class CloudSyncManager(
                             }
                         }
                     }
+                    // Merge Service Logbook entries by id.
+                    remote.serviceLogs?.takeIf { it.isNotEmpty() }?.let { remoteLogs ->
+                        val localLogs = ServiceLogStore.loadAll(context)
+                        val localIds = localLogs.map { it.id }.toSet()
+                        val toAdd = remoteLogs.filter { it.id !in localIds }
+                        if (toAdd.isNotEmpty()) {
+                            ServiceLogStore.saveAll(context, (localLogs + toAdd).sortedByDescending { it.dateEpochMs })
+                        }
+                    }
+                    // Merge Saved Places by id.
+                    remote.savedPlaces?.takeIf { it.isNotEmpty() }?.let { remotePlaces ->
+                        val localPlaces = SavedPlacesStore.load(context)
+                        val localIds = localPlaces.map { it.id }.toSet()
+                        val toAdd = remotePlaces.filter { it.id !in localIds }
+                        if (toAdd.isNotEmpty()) {
+                            SavedPlacesStore.save(context, localPlaces + toAdd)
+                        }
+                    }
+                    // Merge EV Impact prefs on initial connect/import when local is still at defaults.
+                    remote.evImpactSettings?.let { remoteEv ->
+                        val localEv = EvImpactPrefs.load(context)
+                        if (lastPullEpochMs == 0L && localEv == EvImpactSettings()) {
+                            EvImpactPrefs.save(context, remoteEv)
+                        }
+                    }
+                    // Merge Charge Limit presets & virtual limit configs per VIN.
+                    remote.chargeLimits.orEmpty().forEach { (vin, remoteCfg) ->
+                        val vclPrefs = context.getSharedPreferences("virtual_charge_limit_v1", Context.MODE_PRIVATE)
+                        if (!vclPrefs.contains("presets_$vin")) {
+                            VirtualChargeLimitStore.save(context, vin, remoteCfg)
+                        } else {
+                            val localCfg = VirtualChargeLimitStore.load(context, vin)
+                            val localIds = localCfg.presets.map { it.id }.toSet()
+                            val newPresets = remoteCfg.presets.filter { it.id !in localIds }
+                            if (newPresets.isNotEmpty()) {
+                                VirtualChargeLimitStore.save(
+                                    context,
+                                    vin,
+                                    localCfg.copy(presets = localCfg.presets + newPresets),
+                                )
+                            }
+                        }
+                    }
+                    // Merge Smart Climate Schedules per VIN by id and re-arm scheduler.
+                    var addedAnySchedule = false
+                    remote.smartClimateSchedules.orEmpty().forEach { (vin, remoteList) ->
+                        val localList = SmartClimateScheduleStore.load(context, vin)
+                        val localIds = localList.map { it.id }.toSet()
+                        val toAdd = remoteList.filter { it.id !in localIds }
+                        if (toAdd.isNotEmpty()) {
+                            SmartClimateScheduleStore.save(context, vin, localList + toAdd)
+                            addedAnySchedule = true
+                        }
+                    }
+                    if (addedAnySchedule) {
+                        SmartClimateScheduler.rescheduleAll(context)
+                    }
+                    // Merge Quick Action button order per VIN when not customized locally.
+                    val qaPrefs = context.getSharedPreferences("quick_actions_order_v1", Context.MODE_PRIVATE)
+                    remote.quickActionOrders.orEmpty().forEach { (vin, order) ->
+                        if (!qaPrefs.contains(vin) && order.isNotBlank()) {
+                            qaPrefs.edit().putString(vin, order).apply()
+                        }
+                    }
                 }
 
                 // 4. Build merged payload to write back.
@@ -200,6 +274,19 @@ class CloudSyncManager(
                     val map = SessionCostStore.loadForVin(context, vin)
                     if (map.isNotEmpty()) allSessionCosts[vin] = map
                 }
+                val allChargeLimits = LinkedHashMap<String, VirtualChargeLimitConfig>()
+                allVins.forEach { vin ->
+                    allChargeLimits[vin] = VirtualChargeLimitStore.load(context, vin)
+                }
+                val allServiceLogs = ServiceLogStore.loadAll(context)
+                val allSavedPlaces = SavedPlacesStore.load(context)
+                val allEvImpact = EvImpactPrefs.load(context)
+                val allClimateSchedules = SmartClimateScheduleStore.loadAll(context)
+                val allQuickActionOrders = context
+                    .getSharedPreferences("quick_actions_order_v1", Context.MODE_PRIVATE)
+                    .all
+                    .mapNotNull { (k, v) -> (v as? String)?.takeIf { it.isNotBlank() }?.let { k to it } }
+                    .toMap()
 
                 val encryptedKeysBlob = when {
                     !exportPassphrase.isNullOrBlank() -> {
@@ -214,7 +301,7 @@ class CloudSyncManager(
                 }
 
                 val merged = CloudSyncPayload(
-                    schemaVersion = 1,
+                    schemaVersion = 2,
                     updatedAtEpochMs = System.currentTimeMillis(),
                     cachedVehicles = localCached,
                     history = localHistory,
@@ -224,6 +311,12 @@ class CloudSyncManager(
                     encryptedKeys = encryptedKeysBlob,
                     homeCurrencyCode = settingsStore.homeCurrency.first().code,
                     distanceUnitName = settingsStore.distanceUnit.first().name,
+                    serviceLogs = allServiceLogs.takeIf { it.isNotEmpty() },
+                    savedPlaces = allSavedPlaces.takeIf { it.isNotEmpty() },
+                    evImpactSettings = allEvImpact,
+                    chargeLimits = allChargeLimits.takeIf { it.isNotEmpty() },
+                    smartClimateSchedules = allClimateSchedules.takeIf { it.isNotEmpty() },
+                    quickActionOrders = allQuickActionOrders.takeIf { it.isNotEmpty() },
                 )
 
                 writeTextToUri(uri, gson.toJson(merged))
@@ -341,7 +434,7 @@ class CloudSyncManager(
     private data class KeyBundleJson(val keysByVin: Map<String, String> = emptyMap())
 
     private data class CloudSyncPayload(
-        val schemaVersion: Int = 1,
+        val schemaVersion: Int = 2,
         val updatedAtEpochMs: Long = 0L,
         val cachedVehicles: Map<String, CachedVehicle>? = null,
         val history: Map<String, List<VehicleSnapshot>>? = null,
@@ -351,6 +444,12 @@ class CloudSyncManager(
         val encryptedKeys: EncryptedBlob? = null,
         val homeCurrencyCode: String? = null,
         val distanceUnitName: String? = null,
+        val serviceLogs: List<ServiceEntry>? = null,
+        val savedPlaces: List<SavedPlace>? = null,
+        val evImpactSettings: EvImpactSettings? = null,
+        val chargeLimits: Map<String, VirtualChargeLimitConfig>? = null,
+        val smartClimateSchedules: Map<String, List<SmartClimateSchedule>>? = null,
+        val quickActionOrders: Map<String, String>? = null,
     )
 
     private companion object {
