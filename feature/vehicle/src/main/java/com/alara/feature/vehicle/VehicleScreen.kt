@@ -1328,6 +1328,7 @@ private fun ChargeLimitSection(
                     )
                 },
                 onClick = {
+                    if (isActive || isPending) return@FilterChip
                     if (supportsNativeLimit) {
                         pendingNativeTarget = preset.targetPercent
                         onConfigChange(config.copy(
@@ -1352,6 +1353,51 @@ private fun ChargeLimitSection(
                     Text(
                         "${preset.name} · ${preset.targetPercent}%",
                         color = if (isPending) scheme.primary else androidx.compose.ui.graphics.Color.Unspecified,
+                    )
+                },
+            )
+        }
+        val showOffChip = supportsVirtualLimit || config.presets.none { it.targetPercent == 100 }
+        if (showOffChip) {
+            val isOffActive = if (supportsNativeLimit) {
+                nativeTargetPercent == 100
+            } else {
+                !config.enabled
+            }
+            val isOffPending = supportsNativeLimit && (
+                (pendingCommand is VehicleCommand.SetChargingLimit && pendingCommand.targetSocInPercent == 100) ||
+                    (pendingNativeTarget == 100 && nativeTargetPercent != 100)
+                )
+            FilterChip(
+                selected = isOffActive,
+                enabled = pendingCommand == null && pendingNativeTarget == null,
+                border = if (isOffPending) {
+                    BorderStroke(1.5.dp, scheme.primary)
+                } else {
+                    androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+                        enabled = pendingCommand == null && pendingNativeTarget == null,
+                        selected = isOffActive,
+                    )
+                },
+                onClick = {
+                    if (isOffActive || isOffPending) return@FilterChip
+                    if (supportsNativeLimit) {
+                        pendingNativeTarget = 100
+                        onConfigChange(config.copy(activePresetId = null, targetPercent = 100))
+                        onSendCommand(VehicleCommand.SetChargingLimit(100))
+                    } else {
+                        onConfigChange(config.copy(activePresetId = null, enabled = false))
+                    }
+                },
+                leadingIcon = if (isOffPending) {
+                    { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = scheme.primary) }
+                } else {
+                    null
+                },
+                label = {
+                    Text(
+                        "Off",
+                        color = if (isOffPending) scheme.primary else androidx.compose.ui.graphics.Color.Unspecified,
                     )
                 },
             )
