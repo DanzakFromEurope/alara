@@ -279,7 +279,7 @@ internal fun EvImpactCard(
                     append("${String.format(Locale.ROOT, "%.1f", impact.totalKwh)} kWh charged")
                     append(" ≈ ${String.format(Locale.ROOT, "%.1f", impact.equivalentPetrolLiters)} L ${comparisonFuel.label} work")
                     impact.rawPetrolEqLPer100Km?.let { raw ->
-                        append(" · ${String.format(Locale.ROOT, "%.1f", raw)} L/100 km raw eq.")
+                        append(" · ${String.format(Locale.ROOT, "%.1f", raw)}\u00A0L/100\u00A0km raw eq.")
                     }
                 }
                 Text(
@@ -308,7 +308,7 @@ internal fun EvImpactCard(
 
                 // Local air quality avoided (tailpipe NOx & PM2.5)
                 Spacer(Modifier.height(14.dp))
-                MicroLabel("Tailpipe air pollutants avoided (0 emitted)")
+                MicroLabel("Tailpipe pollutants avoided")
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
