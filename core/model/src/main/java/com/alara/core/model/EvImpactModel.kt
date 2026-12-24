@@ -15,9 +15,13 @@ enum class ComparisonFuel(
     val kwhPerLiter: Double,
     val iceEfficiency: Double,
     val co2KgPerLiter: Double,
+    /** Real-world Euro 6 tailpipe NOx emitted per liter of fuel burned (grams). */
+    val noxGPerLiter: Double,
+    /** Real-world Euro 6 exhaust PM2.5 particulates emitted per liter of fuel burned (milligrams). */
+    val pm25MgPerLiter: Double,
 ) {
-    Petrol("petrol", 8.9, 0.28, 2.31),
-    Diesel("diesel", 9.9, 0.35, 2.68);
+    Petrol("petrol", 8.9, 0.28, 2.31, noxGPerLiter = 0.65, pm25MgPerLiter = 30.0),
+    Diesel("diesel", 9.9, 0.35, 2.68, noxGPerLiter = 5.00, pm25MgPerLiter = 100.0);
 
     val kwhPerEquivLiter: Double
         get() = (kwhPerLiter * iceEfficiency) / EvImpactCalculator.EV_DRIVETRAIN_EFFICIENCY
@@ -129,6 +133,10 @@ object EvImpactCalculator {
         val petrolCo2Kg: Double,
         val co2SavedKg: Double,
         val treesEquivalent: Double,
+        /** Tailpipe NOx avoided (grams) compared to the selected ICE fuel. */
+        val noxAvoidedG: Double,
+        /** Exhaust PM2.5 particulates avoided (milligrams) compared to the selected ICE fuel. */
+        val pm25AvoidedMg: Double,
         val evSpendHome: Double,
         val petrolSpendHome: Double,
         val moneySavedHome: Double,
@@ -168,6 +176,8 @@ object EvImpactCalculator {
         val fuelCo2Kg = equivFuelLiters * fuel.co2KgPerLiter
         val co2SavedKg = fuelCo2Kg - evCo2Kg
         val trees = co2SavedKg / TREE_CO2_KG_PER_YEAR
+        val noxAvoidedG = equivFuelLiters * fuel.noxGPerLiter
+        val pm25AvoidedMg = equivFuelLiters * fuel.pm25MgPerLiter
 
         val fuelSpend = equivFuelLiters * petrolPricePerLiter
         val moneySaved = fuelSpend - evSpend
@@ -213,6 +223,8 @@ object EvImpactCalculator {
             petrolCo2Kg = fuelCo2Kg,
             co2SavedKg = co2SavedKg,
             treesEquivalent = trees,
+            noxAvoidedG = noxAvoidedG,
+            pm25AvoidedMg = pm25AvoidedMg,
             evSpendHome = evSpend,
             petrolSpendHome = fuelSpend,
             moneySavedHome = moneySaved,

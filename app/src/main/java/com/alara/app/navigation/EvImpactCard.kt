@@ -271,6 +271,28 @@ internal fun EvImpactCard(
                     fraction = (impact.petrolCo2Kg / maxCo2).toFloat().coerceIn(0f, 1f),
                     barColor = scheme.onSurfaceVariant.copy(alpha = 0.55f),
                 )
+
+                // Local air quality avoided (tailpipe NOx & PM2.5)
+                Spacer(Modifier.height(14.dp))
+                MicroLabel("Tailpipe air pollutants avoided (0 emitted)")
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AirPollutantTile(
+                        name = "NOx",
+                        valueText = formatMassG(impact.noxAvoidedG),
+                        intensity = if (comparisonFuel == ComparisonFuel.Diesel) 1f else 0.22f,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AirPollutantTile(
+                        name = "PM2.5 soot",
+                        valueText = formatMassMg(impact.pm25AvoidedMg),
+                        intensity = if (comparisonFuel == ComparisonFuel.Diesel) 0.9f else 0.32f,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             } else {
                 Text(
                     text = "Charge your car once to start tracking CO₂ and fuel savings vs ${comparisonFuel.label} ($gridSourceLabel).",
@@ -499,5 +521,66 @@ private fun formatCo2(kg: Double): String {
         "${kg.roundToInt()} kg"
     } else {
         String.format(Locale.ROOT, "%.1f kg", kg)
+    }
+}
+
+private fun formatMassG(grams: Double): String = when {
+    grams >= 1000.0 -> String.format(Locale.ROOT, "%.2f kg", grams / 1000.0)
+    grams >= 10.0 -> String.format(Locale.ROOT, "%.0f g", grams)
+    else -> String.format(Locale.ROOT, "%.1f g", grams)
+}
+
+private fun formatMassMg(mg: Double): String = when {
+    mg >= 1000.0 -> String.format(Locale.ROOT, "%.2f g", mg / 1000.0)
+    else -> "${mg.roundToInt()} mg"
+}
+
+@Composable
+private fun AirPollutantTile(
+    name: String,
+    valueText: String,
+    intensity: Float,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.medium)
+            .background(scheme.surfaceVariant.copy(alpha = 0.55f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.primary,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(scheme.outlineVariant.copy(alpha = 0.5f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(intensity.coerceIn(0.12f, 1f))
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(scheme.primary),
+            )
+        }
     }
 }
