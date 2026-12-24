@@ -57,6 +57,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.alara.app.AppContainer
+import com.alara.app.sync.SmartClimateScheduler
 import com.alara.core.ui.components.CarEntrance
 import com.alara.core.ui.components.isCarArtReady
 import com.alara.core.ui.components.preloadCarArt
@@ -235,7 +236,7 @@ fun AlaraApp(container: AppContainer, startVin: String? = null) {
                 val currentIndex = allVins.indexOf(vin).coerceAtLeast(0)
                 // Warm the renders of both neighbours while this car is on screen, so whichever
                 // way the user swipes next the art is already there when the car comes in.
-                val preloadContext = LocalContext.current
+                val context = LocalContext.current
                 LaunchedEffect(vin, allVins) {
                     if (allVins.size < 2) return@LaunchedEffect
                     suspend fun renderUrlOf(targetVin: String): String? =
@@ -252,7 +253,7 @@ fun AlaraApp(container: AppContainer, startVin: String? = null) {
                         delay(100)
                         waitedMs += 100
                     }
-                    neighbourUrls.forEach { preloadCarArt(it, preloadContext, container.imageLoader) }
+                    neighbourUrls.forEach { preloadCarArt(it, context, container.imageLoader) }
                 }
                 VehicleScreen(
                     vin = vin,
@@ -293,6 +294,7 @@ fun AlaraApp(container: AppContainer, startVin: String? = null) {
                             navigateSwipeCar(prevVin, "prev")
                         }
                     } else null,
+                    onSchedulesChanged = { SmartClimateScheduler.rescheduleAll(context) },
                 )
             }
         }

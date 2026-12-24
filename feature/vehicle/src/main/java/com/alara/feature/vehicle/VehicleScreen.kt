@@ -167,6 +167,7 @@ fun VehicleScreen(
     currentCarIndex: Int = 0,
     onSwipeNextCar: (() -> Unit)? = null,
     onSwipePreviousCar: (() -> Unit)? = null,
+    onSchedulesChanged: () -> Unit = {},
 ) {
     val state = viewModel.state
     val vehicle = state.cached?.state
@@ -438,6 +439,21 @@ fun VehicleScreen(
                     }
                     v.airConditioning?.let { item { AcSection(it, state.outsideTemperatureCelsius) } }
                     v.auxiliaryHeating?.let { item { AuxHeatingSection(it, state.outsideTemperatureCelsius) } }
+                    // Scheduled climate runs need a start command this car supports without an
+                    // S-PIN — the background worker cannot prompt for one.
+                    val supportsScheduledAc = v.operations.any { it.name == "startAirConditioning" }
+                    val supportsScheduledAux = v.operations.any { it.name == "startAuxiliaryHeating" && !it.requiresSpin }
+                    if (supportsScheduledAc || supportsScheduledAux) {
+                        item {
+                            SmartClimateSection(
+                                vin = v.vin,
+                                supportsAirConditioning = supportsScheduledAc,
+                                supportsAuxiliaryHeating = supportsScheduledAux,
+                                hasChargingSection = v.charging != null,
+                                onSchedulesChanged = onSchedulesChanged,
+                            )
+                        }
+                    }
                     v.activeVentilation?.let { item { VentilationSection(it) } }
                     item {
                         DrivingDataSection(

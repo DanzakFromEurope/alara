@@ -198,6 +198,26 @@ object SmartAlertManager {
         )
     }
 
+    /**
+     * Posts a notification after a smart climate schedule fired and the car accepted the
+     * command. Same channel and permission gate as the other smart alerts.
+     */
+    fun notifySmartClimateTriggered(
+        context: Context,
+        vehicleLabel: String,
+        scheduleName: String,
+        actionLabel: String,
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+        postNotification(
+            context = context,
+            id = (vehicleLabel.hashCode() and 0x0FFF) + 6000,
+            title = "$vehicleLabel: $scheduleName",
+            body = "$actionLabel started — smart schedule.",
+        )
+    }
+
     private fun hasNotificationPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
         return ContextCompat.checkSelfPermission(

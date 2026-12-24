@@ -10,6 +10,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import android.content.Context
 import com.alara.app.sync.SmartAlertManager
+import com.alara.app.sync.SmartClimateScheduler
 import com.alara.app.sync.VehicleSyncWorker
 import java.util.concurrent.TimeUnit
 
@@ -23,6 +24,7 @@ class AlaraApplication : Application() {
         configureOsmdroid()
         container = AppContainer(this)
         enqueuePeriodicSync()
+        SmartClimateScheduler.rescheduleAll(this)
     }
 
     /**
