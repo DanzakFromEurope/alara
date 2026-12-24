@@ -1,6 +1,8 @@
 package com.alara.feature.vehicle
 
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import com.alara.core.ui.theme.AppIcons
 
 import androidx.compose.animation.AnimatedVisibility
@@ -161,6 +163,7 @@ fun VehicleScreen(
     var activeDialog by remember { mutableStateOf<CommandDialog?>(null) }
     var showSpecDialog by remember { mutableStateOf(false) }
     var showCarDetailsSheet by remember { mutableStateOf(false) }
+    var showReorderActionsDialog by remember { mutableStateOf(false) }
     var refuelPromptEvent by remember { mutableStateOf<RefuelEvent?>(null) }
     var confirmStopCharging by remember { mutableStateOf(false) }
 
@@ -255,7 +258,42 @@ fun VehicleScreen(
                 appearance.animateTo(1f, tween(340, easing = LinearOutSlowInEasing))
             }
             val distUnit = LocalDistanceUnit.current
-            val quickActions = vehicle?.let { buildQuickActions(it) }.orEmpty()
+            val quickOrderPrefs = remember(context) {
+                context.getSharedPreferences("quick_actions_order_v1", android.content.Context.MODE_PRIVATE)
+            }
+            var customActionOrder by remember(vin) {
+                mutableStateOf(
+                    quickOrderPrefs.getString(vin, null)
+                        ?.split(",")
+                        ?.filter { it.isNotBlank() }
+                        .orEmpty(),
+                )
+            }
+            val rawQuickActions = vehicle?.let { buildQuickActions(it) }.orEmpty()
+            val quickActions = remember(rawQuickActions, customActionOrder) {
+                if (customActionOrder.isEmpty()) {
+                    rawQuickActions
+                } else {
+                    val rank = customActionOrder.withIndex().associate { it.value to it.index }
+                    rawQuickActions.sortedBy { rank[it.slotId] ?: Int.MAX_VALUE }
+                }
+            }
+            if (showReorderActionsDialog && quickActions.size > 1) {
+                ReorderQuickActionsDialog(
+                    actions = quickActions,
+                    onDismiss = { showReorderActionsDialog = false },
+                    onSave = { newOrder ->
+                        customActionOrder = newOrder
+                        quickOrderPrefs.edit().putString(vin, newOrder.joinToString(",")).apply()
+                        showReorderActionsDialog = false
+                    },
+                    onReset = {
+                        customActionOrder = emptyList()
+                        quickOrderPrefs.edit().remove(vin).apply()
+                        showReorderActionsDialog = false
+                    },
+                )
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -310,6 +348,7 @@ fun VehicleScreen(
                             pendingCommand = state.pendingCommand,
                             onCommand = ::dispatchCommand,
                             onRequestDialog = { activeDialog = it },
+                            onLongPressReorder = { showReorderActionsDialog = true },
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
@@ -1531,7 +1570,18 @@ private data class QuickActionItem(
     val active: Boolean,
     val directCommand: VehicleCommand? = null,
     val dialog: CommandDialog? = null,
-)
+) {
+    /** Stable slot identity across active/inactive toggle states (e.g. Charge / Stop charge). */
+    val slotId: String
+        get() = when (opName) {
+            "startAirConditioning", "stopAirConditioning" -> "climate"
+            "startAuxiliaryHeating", "stopAuxiliaryHeating" -> "aux_heat"
+            "startActiveVentilation", "stopActiveVentilation" -> "ventilate"
+            "startCharging", "stopCharging" -> "charge"
+            "setChargingLimit" -> "limit"
+            else -> opName
+        }
+}
 
 @Composable
 private fun buildQuickActions(v: VehicleState): List<QuickActionItem> {
@@ -1573,12 +1623,14 @@ private fun buildQuickActions(v: VehicleState): List<QuickActionItem> {
     return out.take(4)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuickActionsBar(
     actions: List<QuickActionItem>,
     pendingCommand: VehicleCommand?,
     onCommand: (VehicleCommand) -> Unit,
     onRequestDialog: (CommandDialog) -> Unit,
+    onLongPressReorder: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1589,19 +1641,24 @@ private fun QuickActionsBar(
         actions.forEach { action ->
             val isPending = pendingCommand?.operationName() == action.opName
             Surface(
-                onClick = {
-                    if (pendingCommand != null) return@Surface
-                    action.directCommand?.let(onCommand)
-                    action.dialog?.let(onRequestDialog)
-                },
-                enabled = pendingCommand == null,
                 shape = MaterialTheme.shapes.large,
                 color = if (action.active) scheme.primaryContainer else scheme.surfaceContainerLow,
                 border = BorderStroke(
                     1.dp,
                     if (action.active) scheme.primary.copy(alpha = 0.5f) else scheme.outlineVariant.copy(alpha = 0.7f),
                 ),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(MaterialTheme.shapes.large)
+                    .combinedClickable(
+                        enabled = pendingCommand == null,
+                        onClick = {
+                            if (pendingCommand != null) return@combinedClickable
+                            action.directCommand?.let(onCommand)
+                            action.dialog?.let(onRequestDialog)
+                        },
+                        onLongClick = onLongPressReorder,
+                    ),
             ) {
                 Column(
                     modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
@@ -1635,6 +1692,89 @@ private fun formatDateTime(epochMs: Long): String =
     DateTimeFormatter.ofPattern("d MMM HH:mm")
         .withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochMilli(epochMs))
+
+@Composable
+private fun ReorderQuickActionsDialog(
+    actions: List<QuickActionItem>,
+    onDismiss: () -> Unit,
+    onSave: (List<String>) -> Unit,
+    onReset: () -> Unit,
+) {
+    var ordered by remember(actions) { mutableStateOf(actions) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Reorder quick actions") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Arrange the quick-action buttons for this car.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ordered.forEachIndexed { index, item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                if (index > 0) {
+                                    val copy = ordered.toMutableList()
+                                    val moved = copy.removeAt(index)
+                                    copy.add(index - 1, moved)
+                                    ordered = copy
+                                }
+                            },
+                            enabled = index > 0,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(AppIcons.ExpandLess, contentDescription = "Move left", modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                if (index < ordered.lastIndex) {
+                                    val copy = ordered.toMutableList()
+                                    val moved = copy.removeAt(index)
+                                    copy.add(index + 1, moved)
+                                    ordered = copy
+                                }
+                            },
+                            enabled = index < ordered.lastIndex,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(AppIcons.ExpandMore, contentDescription = "Move right", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(ordered.map { it.slotId }) }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onReset) { Text("Reset") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
+}
 
 @Composable
 private fun RefuelPricePromptDialog(
