@@ -1275,7 +1275,7 @@ private fun ChargeLimitSection(
             if (pendingNativeTarget == target) pendingNativeTarget = null
         }
     }
-    // Header row: title + active target % + enable switch (virtual only).
+    // Header row: title + active target % (unified for native and virtual cars).
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1286,18 +1286,10 @@ private fun ChargeLimitSection(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
             )
-            activeTarget?.let {
-                Text(
-                    "Target $it%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (supportsVirtualLimit) {
-            Switch(
-                checked = config.enabled,
-                onCheckedChange = { onConfigChange(config.copy(enabled = it)) },
+            Text(
+                activeTarget?.let { "Target $it%" } ?: "Off",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
             )
         }
     }
