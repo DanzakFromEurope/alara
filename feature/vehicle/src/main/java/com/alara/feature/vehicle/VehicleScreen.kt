@@ -1,5 +1,6 @@
 package com.alara.feature.vehicle
 
+import androidx.compose.animation.core.animateFloat
 import com.alara.core.ui.theme.AppIcons
 
 import androidx.compose.animation.AnimatedVisibility
@@ -546,11 +547,25 @@ private fun VehicleHero(
         "NO" -> "Unlocked" to true
         else -> null
     }
+    val charging = vehicle?.charging
+    val isCharging = charging?.state.equals("CHARGING", ignoreCase = true)
+    val pulseTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "chargePulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1.0f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(1200),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "pulseAlpha",
+    )
+
     androidx.compose.material3.Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         color = scheme.primaryContainer,
         contentColor = scheme.onPrimaryContainer,
+        border = if (isCharging) BorderStroke(1.5.dp, scheme.primary.copy(alpha = pulseAlpha)) else null,
     ) {
         Column(
             modifier = Modifier
@@ -663,6 +678,73 @@ private fun VehicleHero(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = scheme.onPrimaryContainer.copy(alpha = 0.72f),
                                 maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isCharging && charging != null) {
+                Spacer(Modifier.height(14.dp))
+                androidx.compose.material3.Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = scheme.surface.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.BatteryChargingFull,
+                                contentDescription = "Charging",
+                                tint = scheme.primary.copy(alpha = pulseAlpha),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = buildString {
+                                    append("Charging")
+                                    charging.chargePowerInKw?.takeIf { it > 0.1 }?.let { kw ->
+                                        append(" · ${String.format(java.util.Locale.ROOT, "%.1f", kw)} kW")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                color = scheme.onPrimaryContainer,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            charging.remainingTimeToFullInMinutes?.takeIf { it > 0 }?.let { mins ->
+                                val h = mins / 60
+                                val m = mins % 60
+                                val etaText = if (h > 0) "${h}h ${m}m left" else "${m}m left"
+                                Text(
+                                    text = etaText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                )
+                            }
+                        }
+                        val socPct = (charging.batterySocInPercent ?: 0).coerceIn(0, 100) / 100f
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(scheme.onPrimaryContainer.copy(alpha = 0.16f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(socPct.coerceAtLeast(0.03f))
+                                    .height(6.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(scheme.primary.copy(alpha = 0.75f + 0.25f * pulseAlpha)),
                             )
                         }
                     }
