@@ -41,7 +41,7 @@ class AppContainer(context: Context) {
         accountStore, keyStore, cacheStore, settingsStore, apiFactory, historyStore, specStore,
         weatherClient, dispatchers,
     )
-    val cloudSyncManager = com.alara.app.sync.CloudSyncManager(context, vehicleRepository).also {
+    val cloudSyncManager = com.alara.app.sync.CloudSyncManager(context, vehicleRepository, settingsStore).also {
         vehicleRepository.cloudSyncHook = it
     }
 

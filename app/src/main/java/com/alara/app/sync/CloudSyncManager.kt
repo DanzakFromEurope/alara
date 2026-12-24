@@ -9,9 +9,12 @@ import com.alara.app.data.SessionCostEntry
 import com.alara.app.data.SessionCostStore
 import com.alara.core.data.CloudSyncHook
 import com.alara.core.data.VehicleRepository
+import com.alara.core.model.AppCurrency
 import com.alara.core.model.CachedVehicle
+import com.alara.core.model.DistanceUnit
 import com.alara.core.model.VehicleSnapshot
 import com.alara.core.model.VehicleSpec
+import com.alara.core.storage.SettingsStore
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +44,7 @@ import javax.crypto.spec.SecretKeySpec
 class CloudSyncManager(
     private val context: Context,
     private val repository: VehicleRepository,
+    private val settingsStore: SettingsStore,
 ) : CloudSyncHook {
 
     data class SyncStatus(
@@ -155,6 +159,25 @@ class CloudSyncManager(
                             }
                         }
                     }
+                    // Sync home currency & distance unit on initial connect/import (or when still default EUR).
+                    val remoteCurrency = remote.homeCurrencyCode
+                        ?: remote.sessionCosts.orEmpty().values.asSequence()
+                            .flatMap { it.values.asSequence() }
+                            .map { it.homeCurrencyCode }
+                            .firstOrNull { it.isNotBlank() }
+                    if (!remoteCurrency.isNullOrBlank()) {
+                        val localCurrency = settingsStore.homeCurrency.first()
+                        if (lastPullEpochMs == 0L || localCurrency == AppCurrency.EUR) {
+                            settingsStore.setHomeCurrency(AppCurrency.fromCode(remoteCurrency))
+                        }
+                    }
+                    remote.distanceUnitName?.let { unitName ->
+                        DistanceUnit.entries.firstOrNull { it.name == unitName }?.let { unit ->
+                            if (lastPullEpochMs == 0L) {
+                                settingsStore.setDistanceUnit(unit)
+                            }
+                        }
+                    }
                 }
 
                 // 4. Build merged payload to write back.
@@ -199,6 +222,8 @@ class CloudSyncManager(
                     sessionCosts = allSessionCosts,
                     labelsByVin = labelsByVin,
                     encryptedKeys = encryptedKeysBlob,
+                    homeCurrencyCode = settingsStore.homeCurrency.first().code,
+                    distanceUnitName = settingsStore.distanceUnit.first().name,
                 )
 
                 writeTextToUri(uri, gson.toJson(merged))
@@ -324,6 +349,8 @@ class CloudSyncManager(
         val sessionCosts: Map<String, Map<String, SessionCostEntry>>? = null,
         val labelsByVin: Map<String, String>? = null,
         val encryptedKeys: EncryptedBlob? = null,
+        val homeCurrencyCode: String? = null,
+        val distanceUnitName: String? = null,
     )
 
     private companion object {
