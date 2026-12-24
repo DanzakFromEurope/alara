@@ -3,6 +3,12 @@ package com.alara.feature.vehicle
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import com.alara.core.ui.theme.AppIcons
 
 import androidx.compose.animation.AnimatedVisibility
@@ -278,22 +284,6 @@ fun VehicleScreen(
                     rawQuickActions.sortedBy { rank[it.slotId] ?: Int.MAX_VALUE }
                 }
             }
-            if (showReorderActionsDialog && quickActions.size > 1) {
-                ReorderQuickActionsDialog(
-                    actions = quickActions,
-                    onDismiss = { showReorderActionsDialog = false },
-                    onSave = { newOrder ->
-                        customActionOrder = newOrder
-                        quickOrderPrefs.edit().putString(vin, newOrder.joinToString(",")).apply()
-                        showReorderActionsDialog = false
-                    },
-                    onReset = {
-                        customActionOrder = emptyList()
-                        quickOrderPrefs.edit().remove(vin).apply()
-                        showReorderActionsDialog = false
-                    },
-                )
-            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -346,9 +336,22 @@ fun VehicleScreen(
                         QuickActionsBar(
                             actions = quickActions,
                             pendingCommand = state.pendingCommand,
+                            isEditing = showReorderActionsDialog,
                             onCommand = ::dispatchCommand,
                             onRequestDialog = { activeDialog = it },
-                            onLongPressReorder = { showReorderActionsDialog = true },
+                            onEnterEditMode = {
+                                if (quickActions.size > 1) showReorderActionsDialog = true
+                            },
+                            onReorder = { newOrder ->
+                                customActionOrder = newOrder
+                                quickOrderPrefs.edit().putString(vin, newOrder.joinToString(",")).apply()
+                            },
+                            onResetOrder = {
+                                customActionOrder = emptyList()
+                                quickOrderPrefs.edit().remove(vin).apply()
+                                showReorderActionsDialog = false
+                            },
+                            onExitEditMode = { showReorderActionsDialog = false },
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
@@ -1628,60 +1631,166 @@ private fun buildQuickActions(v: VehicleState): List<QuickActionItem> {
 private fun QuickActionsBar(
     actions: List<QuickActionItem>,
     pendingCommand: VehicleCommand?,
+    isEditing: Boolean,
     onCommand: (VehicleCommand) -> Unit,
     onRequestDialog: (CommandDialog) -> Unit,
-    onLongPressReorder: () -> Unit,
+    onEnterEditMode: () -> Unit,
+    onReorder: (List<String>) -> Unit,
+    onResetOrder: () -> Unit,
+    onExitEditMode: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(
+    val haptic = LocalHapticFeedback.current
+    var draggedSlotId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetX by remember { mutableStateOf(0f) }
+    var slotWidthPx by remember { mutableStateOf(1f) }
+    val latestActions by androidx.compose.runtime.rememberUpdatedState(actions)
+
+    Column(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        actions.forEach { action ->
-            val isPending = pendingCommand?.operationName() == action.opName
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = if (action.active) scheme.primaryContainer else scheme.surfaceContainerLow,
-                border = BorderStroke(
-                    1.dp,
-                    if (action.active) scheme.primary.copy(alpha = 0.5f) else scheme.outlineVariant.copy(alpha = 0.7f),
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(MaterialTheme.shapes.large)
-                    .combinedClickable(
-                        enabled = pendingCommand == null,
-                        onClick = {
-                            if (pendingCommand != null) return@combinedClickable
-                            action.directCommand?.let(onCommand)
-                            action.dialog?.let(onRequestDialog)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            actions.forEachIndexed { index, action ->
+                val isPending = pendingCommand?.operationName() == action.opName
+                val isDragged = isEditing && draggedSlotId == action.slotId
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = when {
+                        isDragged -> scheme.primaryContainer
+                        action.active -> scheme.primaryContainer
+                        else -> scheme.surfaceContainerLow
+                    },
+                    border = BorderStroke(
+                        if (isDragged || isEditing) 1.5.dp else 1.dp,
+                        when {
+                            isDragged -> scheme.primary
+                            isEditing -> scheme.primary.copy(alpha = 0.55f)
+                            action.active -> scheme.primary.copy(alpha = 0.5f)
+                            else -> scheme.outlineVariant.copy(alpha = 0.7f)
                         },
-                        onLongClick = onLongPressReorder,
                     ),
-            ) {
-                Column(
-                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    shadowElevation = if (isDragged) 8.dp else 0.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .zIndex(if (isDragged) 2f else 0f)
+                        .onGloballyPositioned { coords ->
+                            if (coords.size.width > 0) slotWidthPx = coords.size.width.toFloat()
+                        }
+                        .graphicsLayer {
+                            if (isDragged) {
+                                translationX = dragOffsetX
+                                scaleX = 1.05f
+                                scaleY = 1.05f
+                            }
+                        }
+                        .clip(MaterialTheme.shapes.large)
+                        .then(
+                            if (isEditing) {
+                                Modifier.pointerInput(action.slotId) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            draggedSlotId = action.slotId
+                                            dragOffsetX = 0f
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        },
+                                        onDragEnd = {
+                                            draggedSlotId = null
+                                            dragOffsetX = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggedSlotId = null
+                                            dragOffsetX = 0f
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragOffsetX += dragAmount.x
+                                            val curList = latestActions
+                                            val curIdx = curList.indexOfFirst { it.slotId == action.slotId }
+                                            if (curIdx >= 0) {
+                                                val threshold = slotWidthPx * 0.55f
+                                                if (dragOffsetX > threshold && curIdx < curList.lastIndex) {
+                                                    val next = curList.map { it.slotId }.toMutableList()
+                                                    val moved = next.removeAt(curIdx)
+                                                    next.add(curIdx + 1, moved)
+                                                    onReorder(next)
+                                                    dragOffsetX -= slotWidthPx
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                } else if (dragOffsetX < -threshold && curIdx > 0) {
+                                                    val next = curList.map { it.slotId }.toMutableList()
+                                                    val moved = next.removeAt(curIdx)
+                                                    next.add(curIdx - 1, moved)
+                                                    onReorder(next)
+                                                    dragOffsetX += slotWidthPx
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            } else {
+                                Modifier.combinedClickable(
+                                    enabled = pendingCommand == null,
+                                    onClick = {
+                                        if (pendingCommand != null) return@combinedClickable
+                                        action.directCommand?.let(onCommand)
+                                        action.dialog?.let(onRequestDialog)
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onEnterEditMode()
+                                    },
+                                )
+                            },
+                        ),
                 ) {
-                    if (isPending) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(
-                            imageVector = action.icon,
-                            contentDescription = action.label,
-                            tint = if (action.active) scheme.onPrimaryContainer else scheme.primary,
-                            modifier = Modifier.size(20.dp),
+                    Column(
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (isPending) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                imageVector = action.icon,
+                                contentDescription = action.label,
+                                tint = if (action.active || isDragged) scheme.onPrimaryContainer else scheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Text(
+                            text = action.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (action.active || isDragged) scheme.onPrimaryContainer else scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = action.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (action.active) scheme.onPrimaryContainer else scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                }
+            }
+        }
+
+        if (isEditing) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                MicroLabel("Drag buttons to reorder")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = onResetOrder,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    ) { Text("Reset") }
+                    TextButton(
+                        onClick = onExitEditMode,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    ) { Text("Done") }
                 }
             }
         }
@@ -1692,89 +1801,6 @@ private fun formatDateTime(epochMs: Long): String =
     DateTimeFormatter.ofPattern("d MMM HH:mm")
         .withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochMilli(epochMs))
-
-@Composable
-private fun ReorderQuickActionsDialog(
-    actions: List<QuickActionItem>,
-    onDismiss: () -> Unit,
-    onSave: (List<String>) -> Unit,
-    onReset: () -> Unit,
-) {
-    var ordered by remember(actions) { mutableStateOf(actions) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Reorder quick actions") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "Arrange the quick-action buttons for this car.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                ordered.forEachIndexed { index, item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.medium)
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = {
-                                if (index > 0) {
-                                    val copy = ordered.toMutableList()
-                                    val moved = copy.removeAt(index)
-                                    copy.add(index - 1, moved)
-                                    ordered = copy
-                                }
-                            },
-                            enabled = index > 0,
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(AppIcons.ExpandLess, contentDescription = "Move left", modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(
-                            onClick = {
-                                if (index < ordered.lastIndex) {
-                                    val copy = ordered.toMutableList()
-                                    val moved = copy.removeAt(index)
-                                    copy.add(index + 1, moved)
-                                    ordered = copy
-                                }
-                            },
-                            enabled = index < ordered.lastIndex,
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(AppIcons.ExpandMore, contentDescription = "Move right", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(ordered.map { it.slotId }) }) { Text("Save") }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = onReset) { Text("Reset") }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-            }
-        },
-    )
-}
 
 @Composable
 private fun RefuelPricePromptDialog(
