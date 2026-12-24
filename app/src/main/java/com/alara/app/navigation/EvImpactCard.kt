@@ -118,15 +118,33 @@ internal fun EvImpactCard(
         ComparisonFuel.Petrol -> settings.petrolPriceOverride ?: EvImpactCalculator.defaultFuelPricePerLiter(currency, ComparisonFuel.Petrol)
         ComparisonFuel.Diesel -> settings.dieselPriceOverride ?: EvImpactCalculator.defaultFuelPricePerLiter(currency, ComparisonFuel.Diesel)
     }
-    val resolvedCapacity = remember(vehicle?.name, spec.tankCapacityLitres, spec.trim, spec.engine) {
-        resolveCapacity(vehicle?.name, spec.tankCapacityLitres, burnsFuel = false, trim = spec.trim, engine = spec.engine)
+    val isPhev = remember(vehicle?.fuelStatus) {
+        val f = vehicle?.fuelStatus
+        f?.carType?.contains("HYBRID", ignoreCase = true) == true ||
+            f?.primaryEngine?.engineType?.let { it != "ELECTRIC" } == true ||
+            f?.secondaryEngine?.engineType?.let { it != "ELECTRIC" } == true
     }
-    val usableKwh = resolvedCapacity?.value ?: 32.3
-    val grossKwh = resolvedCapacity?.grossValue ?: (usableKwh * 1.12)
+    val resolvedCapacity = remember(vehicle?.name, isPhev, spec.tankCapacityLitres, spec.trim, spec.engine) {
+        // For PHEVs, spec.tankCapacityLitres is the fuel tank — don't mistake it for the traction battery.
+        resolveCapacity(
+            vehicle?.name,
+            if (isPhev) null else spec.tankCapacityLitres,
+            burnsFuel = false,
+            trim = spec.trim,
+            engine = spec.engine,
+        )
+    }
+    val fuelTankLitres = remember(vehicle?.name, isPhev, spec.tankCapacityLitres, spec.trim, spec.engine) {
+        if (!isPhev) null
+        else resolveCapacity(vehicle?.name, spec.tankCapacityLitres, burnsFuel = true, trim = spec.trim, engine = spec.engine)?.value ?: 45.0
+    }
+    val usableKwh = resolvedCapacity?.value ?: if (isPhev) 10.4 else 32.3
+    val grossKwh = resolvedCapacity?.grossValue ?: (usableKwh * 1.15)
 
     val sessionCosts = remember(vin, history.size) { SessionCostStore.loadForVin(context, vin) }
-    val impact = remember(history, sessionCosts, fuelPrice, comparisonFuel, effectiveGridCo2, usableKwh, grossKwh, spec.energyPricePerUnit, vehicle?.odometer?.mileageInKm) {
-        val events = history.refuelEvents(maxEvents = 50).filter { it.isElectric }
+    val impact = remember(history, sessionCosts, fuelPrice, comparisonFuel, effectiveGridCo2, usableKwh, grossKwh, isPhev, fuelTankLitres, spec.energyPricePerUnit, vehicle?.odometer?.mileageInKm) {
+        val allEvents = history.refuelEvents(maxEvents = 50)
+        val events = allEvents.filter { it.isElectric }
         val defaultPricePerKwh = spec.energyPricePerUnit ?: 0.0
         val inputs = events.map { ev ->
             val saved = SessionCostStore.findForEvent(
@@ -148,6 +166,21 @@ internal fun EvImpactCard(
                 gridCo2GPerKwh = effectiveGridCo2,
             )
         }
+        val electricShare = if (!isPhev) {
+            1.0
+        } else {
+            val fuelEvents = allEvents.filter { !it.isElectric }
+            val totalEvEquivL = inputs.sumOf { it.kwh } / comparisonFuel.kwhPerEquivLiter
+            val totalFuelL = fuelEvents.sumOf { ev ->
+                val saved = SessionCostStore.findForEvent(sessionCosts, ev.sessionKey, ev.startTs, ev.ts, isElectric = false)
+                saved?.actualUnits ?: ((ev.deltaPercent / 100.0) * (fuelTankLitres ?: 45.0))
+            }
+            if (totalEvEquivL > 0.5 && totalFuelL > 0.5) {
+                (totalEvEquivL / (totalEvEquivL + totalFuelL)).coerceIn(0.10, 0.95)
+            } else {
+                0.50
+            }
+        }
         val firstTs = history.firstOrNull()?.ts ?: System.currentTimeMillis()
         val trackedKm = history.distanceSince(firstTs)
         EvImpactCalculator.compute(
@@ -158,6 +191,7 @@ internal fun EvImpactCard(
             odometerKm = vehicle?.odometer?.mileageInKm?.toInt(),
             grossBatteryKwh = grossKwh,
             fuel = comparisonFuel,
+            electricShare = electricShare,
         )
     }
 
@@ -332,11 +366,12 @@ internal fun EvImpactCard(
                 Spacer(Modifier.height(8.dp))
                 val debtStr = formatCo2(pb.batteryDebtKg)
                 val breakEvenStr = distUnit.formatDistance(pb.breakEvenKm.toDouble())
+                val shareNote = if (pb.electricShare < 0.99) " (est. ${(pb.electricShare * 100).roundToInt()}% electric)" else ""
                 val statusText = if (pb.isPaidOff) {
-                    "Est. $debtStr battery mfg. debt paid off around $breakEvenStr — now ${formatCo2(pb.netAheadKg)} net ahead of ${comparisonFuel.label}."
+                    "Est. $debtStr battery mfg. debt paid off around $breakEvenStr$shareNote — now ${formatCo2(pb.netAheadKg)} net ahead of ${comparisonFuel.label}."
                 } else {
                     val remainingKm = (pb.breakEvenKm - pb.odometerKm).coerceAtLeast(0)
-                    "Est. $debtStr battery mfg. debt breaks even around $breakEvenStr (~${distUnit.formatDistance(remainingKm.toDouble())} to go)."
+                    "Est. $debtStr battery mfg. debt breaks even around $breakEvenStr$shareNote (~${distUnit.formatDistance(remainingKm.toDouble())} to go)."
                 }
                 Text(
                     text = statusText,

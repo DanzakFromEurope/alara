@@ -154,6 +154,8 @@ object EvImpactCalculator {
         val progress: Float,
         val isPaidOff: Boolean,
         val netAheadKg: Double,
+        /** Fraction of odometer assumed electric (1.0 for BEVs, <1.0 for PHEVs). */
+        val electricShare: Double = 1.0,
     )
 
     fun compute(
@@ -164,6 +166,7 @@ object EvImpactCalculator {
         odometerKm: Int?,
         grossBatteryKwh: Double?,
         fuel: ComparisonFuel = ComparisonFuel.Petrol,
+        electricShare: Double = 1.0,
         /** Estimated average kWh/100km used for lifetime payback when tracked sessions are short. */
         fallbackKwhPer100Km: Double = 16.5,
     ): ImpactSummary {
@@ -194,10 +197,11 @@ object EvImpactCalculator {
             } else {
                 fallbackKwhPer100Km
             }
+            val share = electricShare.coerceIn(0.05, 1.0)
             val debtKg = grossBatteryKwh * BATTERY_MFG_CO2_KG_PER_GROSS_KWH
             val evCo2PerKmKg = (kwhPer100 / 100.0) * (avgGrid / 1000.0)
             val fuelCo2PerKmKg = ((kwhPer100 / 100.0) / fuel.kwhPerEquivLiter) * fuel.co2KgPerLiter
-            val savedPerKmKg = max(0.001, fuelCo2PerKmKg - evCo2PerKmKg)
+            val savedPerKmKg = max(0.001, fuelCo2PerKmKg - evCo2PerKmKg) * share
             val lifetimeSavedKg = odometerKm * savedPerKmKg
             val breakEvenKm = (debtKg / savedPerKmKg).toInt()
             CarbonPayback(
@@ -209,6 +213,7 @@ object EvImpactCalculator {
                 progress = (lifetimeSavedKg / debtKg).toFloat(),
                 isPaidOff = lifetimeSavedKg >= debtKg,
                 netAheadKg = lifetimeSavedKg - debtKg,
+                electricShare = share,
             )
         } else {
             null
