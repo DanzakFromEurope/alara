@@ -1744,8 +1744,61 @@ private fun ReorderQuickActionsDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
+                var rowWidthPx by remember { mutableStateOf(1f) }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            if (coords.size.width > 0) rowWidthPx = coords.size.width.toFloat()
+                        }
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { startOffset ->
+                                    val list = latestOrdered
+                                    if (list.isEmpty()) return@detectDragGestures
+                                    val slotW = (rowWidthPx / list.size).coerceAtLeast(1f)
+                                    slotWidthPx = slotW
+                                    val idx = (startOffset.x / slotW).toInt().coerceIn(0, list.lastIndex)
+                                    draggedSlotId = list[idx].slotId
+                                    dragOffsetX = 0f
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onDragEnd = {
+                                    draggedSlotId = null
+                                    dragOffsetX = 0f
+                                },
+                                onDragCancel = {
+                                    draggedSlotId = null
+                                    dragOffsetX = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val activeId = draggedSlotId ?: return@detectDragGestures
+                                    dragOffsetX += dragAmount.x
+                                    val curList = latestOrdered
+                                    val curIdx = curList.indexOfFirst { it.slotId == activeId }
+                                    if (curIdx >= 0) {
+                                        val slotW = (rowWidthPx / curList.size).coerceAtLeast(1f)
+                                        val threshold = slotW * 0.5f
+                                        if (dragOffsetX > threshold && curIdx < curList.lastIndex) {
+                                            val next = curList.toMutableList()
+                                            val moved = next.removeAt(curIdx)
+                                            next.add(curIdx + 1, moved)
+                                            ordered = next
+                                            dragOffsetX -= slotW
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else if (dragOffsetX < -threshold && curIdx > 0) {
+                                            val next = curList.toMutableList()
+                                            val moved = next.removeAt(curIdx)
+                                            next.add(curIdx - 1, moved)
+                                            ordered = next
+                                            dragOffsetX += slotW
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                },
+                            )
+                        },
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ordered.forEach { action ->
@@ -1761,56 +1814,12 @@ private fun ReorderQuickActionsDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .zIndex(if (isDragged) 2f else 0f)
-                                .onGloballyPositioned { coords ->
-                                    if (coords.size.width > 0) slotWidthPx = coords.size.width.toFloat()
-                                }
                                 .graphicsLayer {
                                     if (isDragged) {
                                         translationX = dragOffsetX
                                         scaleX = 1.05f
                                         scaleY = 1.05f
                                     }
-                                }
-                                .pointerInput(action.slotId) {
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            draggedSlotId = action.slotId
-                                            dragOffsetX = 0f
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        },
-                                        onDragEnd = {
-                                            draggedSlotId = null
-                                            dragOffsetX = 0f
-                                        },
-                                        onDragCancel = {
-                                            draggedSlotId = null
-                                            dragOffsetX = 0f
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            dragOffsetX += dragAmount.x
-                                            val curList = latestOrdered
-                                            val curIdx = curList.indexOfFirst { it.slotId == action.slotId }
-                                            if (curIdx >= 0) {
-                                                val threshold = slotWidthPx * 0.52f
-                                                if (dragOffsetX > threshold && curIdx < curList.lastIndex) {
-                                                    val next = curList.toMutableList()
-                                                    val moved = next.removeAt(curIdx)
-                                                    next.add(curIdx + 1, moved)
-                                                    ordered = next
-                                                    dragOffsetX -= slotWidthPx
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                } else if (dragOffsetX < -threshold && curIdx > 0) {
-                                                    val next = curList.toMutableList()
-                                                    val moved = next.removeAt(curIdx)
-                                                    next.add(curIdx - 1, moved)
-                                                    ordered = next
-                                                    dragOffsetX += slotWidthPx
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                }
-                                            }
-                                        },
-                                    )
                                 },
                         ) {
                             Column(
