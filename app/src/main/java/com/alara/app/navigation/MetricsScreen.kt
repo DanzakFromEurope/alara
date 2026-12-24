@@ -1264,6 +1264,7 @@ private fun RefuelCostCard(
         val peakParsed = peakText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
         val offPeakParsed = offPeakText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
         ModalBottomSheet(
             onDismissRequest = { showPriceDialog = false },
             sheetState = sheetState,
@@ -1272,8 +1273,12 @@ private fun RefuelCostCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .imePadding()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                    ) { focusManager.clearFocus() }
                     .verticalScroll(rememberScrollState())
+                    .imePadding()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1327,7 +1332,10 @@ private fun RefuelCostCard(
                         }
                         Switch(
                             checked = tariffEnabled,
-                            onCheckedChange = { tariffEnabled = it },
+                            onCheckedChange = {
+                                focusManager.clearFocus()
+                                tariffEnabled = it
+                            },
                         )
                     }
                     if (tariffEnabled) {
