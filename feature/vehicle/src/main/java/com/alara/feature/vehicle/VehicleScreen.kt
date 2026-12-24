@@ -665,7 +665,6 @@ private fun VehicleHero(
         shape = MaterialTheme.shapes.extraLarge,
         color = scheme.primaryContainer,
         contentColor = scheme.onPrimaryContainer,
-        border = if (isCharging) BorderStroke(1.5.dp, scheme.primary.copy(alpha = pulseAlpha)) else null,
     ) {
         Column(
             modifier = Modifier
@@ -2032,10 +2031,7 @@ private fun QuickActionsBar(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = if (action.active) scheme.primaryContainer else scheme.surfaceContainerLow,
-                border = BorderStroke(
-                    1.dp,
-                    if (action.active) scheme.primary.copy(alpha = 0.5f) else scheme.outlineVariant.copy(alpha = 0.7f),
-                ),
+                border = if (action.active) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .weight(1f)
                     .clip(MaterialTheme.shapes.large)
@@ -2185,10 +2181,11 @@ private fun ReorderQuickActionsDialog(
                         Surface(
                             shape = MaterialTheme.shapes.large,
                             color = if (isDragged || action.active) scheme.primaryContainer else scheme.surfaceContainerLow,
-                            border = BorderStroke(
-                                if (isDragged) 1.5.dp else 1.dp,
-                                if (isDragged) scheme.primary else if (action.active) scheme.primary.copy(alpha = 0.5f) else scheme.outlineVariant.copy(alpha = 0.7f),
-                            ),
+                            border = when {
+                                isDragged -> BorderStroke(1.5.dp, scheme.primary)
+                                action.active -> null
+                                else -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f))
+                            },
                             shadowElevation = if (isDragged) 8.dp else 0.dp,
                             modifier = Modifier
                                 .weight(1f)
