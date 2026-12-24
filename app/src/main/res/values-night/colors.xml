@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Matches core/ui DarkBackground. -->
-    <color name="window_background">#FF05100C</color>
+    <!-- Matches RS Dark Obsidian Graphite background. -->
+    <color name="window_background">#FF121417</color>
+    <!-- Matches Alara app icon deep navy background for a seamless splash screen. -->
+    <color name="splash_background">#FF0D131D</color>
 </resources>
