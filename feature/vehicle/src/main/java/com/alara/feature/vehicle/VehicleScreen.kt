@@ -1243,6 +1243,16 @@ private fun ChargeLimitSection(
     } else {
         null
     }
+    var pendingNativeTarget by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(nativeTargetPercent, pendingNativeTarget) {
+        val target = pendingNativeTarget ?: return@LaunchedEffect
+        if (nativeTargetPercent == target) {
+            pendingNativeTarget = null
+        } else {
+            kotlinx.coroutines.delay(15_000L)
+            if (pendingNativeTarget == target) pendingNativeTarget = null
+        }
+    }
     // Header row: title + active target % + enable switch (virtual only).
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1281,21 +1291,23 @@ private fun ChargeLimitSection(
             } else {
                 config.enabled && config.activePresetId == preset.id
             }
-            val isPending = pendingCommand is VehicleCommand.SetChargingLimit &&
-                pendingCommand.targetSocInPercent == preset.targetPercent
+            val isPending = (pendingCommand is VehicleCommand.SetChargingLimit &&
+                pendingCommand.targetSocInPercent == preset.targetPercent) ||
+                (supportsNativeLimit && pendingNativeTarget == preset.targetPercent && nativeTargetPercent != preset.targetPercent)
             FilterChip(
                 selected = isActive,
-                enabled = pendingCommand == null,
+                enabled = pendingCommand == null && pendingNativeTarget == null,
                 border = if (isPending) {
                     BorderStroke(1.5.dp, scheme.primary)
                 } else {
                     androidx.compose.material3.FilterChipDefaults.filterChipBorder(
-                        enabled = pendingCommand == null,
+                        enabled = pendingCommand == null && pendingNativeTarget == null,
                         selected = isActive,
                     )
                 },
                 onClick = {
                     if (supportsNativeLimit) {
+                        pendingNativeTarget = preset.targetPercent
                         onConfigChange(config.copy(
                             activePresetId = preset.id,
                             targetPercent = preset.targetPercent,
