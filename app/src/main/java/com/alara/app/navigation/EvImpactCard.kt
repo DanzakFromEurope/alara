@@ -2,6 +2,7 @@ package com.alara.app.navigation
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import com.alara.app.AlaraApplication
 import com.alara.app.data.EvImpactPrefs
 import com.alara.app.data.EvImpactSettings
 import com.alara.app.data.SessionCostStore
+import com.alara.core.model.ComparisonFuel
 import com.alara.core.model.EvImpactCalculator
 import com.alara.core.model.VehicleSnapshot
 import com.alara.core.model.VehicleSpec
@@ -111,7 +113,11 @@ internal fun EvImpactCard(
         }
     }
 
-    val petrolPrice = settings.petrolPriceOverride ?: EvImpactCalculator.defaultPetrolPricePerLiter(currency)
+    val comparisonFuel = if (settings.compareDiesel) ComparisonFuel.Diesel else ComparisonFuel.Petrol
+    val fuelPrice = when (comparisonFuel) {
+        ComparisonFuel.Petrol -> settings.petrolPriceOverride ?: EvImpactCalculator.defaultFuelPricePerLiter(currency, ComparisonFuel.Petrol)
+        ComparisonFuel.Diesel -> settings.dieselPriceOverride ?: EvImpactCalculator.defaultFuelPricePerLiter(currency, ComparisonFuel.Diesel)
+    }
     val resolvedCapacity = remember(vehicle?.name, spec.tankCapacityLitres, spec.trim, spec.engine) {
         resolveCapacity(vehicle?.name, spec.tankCapacityLitres, burnsFuel = false, trim = spec.trim, engine = spec.engine)
     }
@@ -119,7 +125,7 @@ internal fun EvImpactCard(
     val grossKwh = resolvedCapacity?.grossValue ?: (usableKwh * 1.12)
 
     val sessionCosts = remember(vin, history.size) { SessionCostStore.loadForVin(context, vin) }
-    val impact = remember(history, sessionCosts, petrolPrice, effectiveGridCo2, usableKwh, grossKwh, spec.energyPricePerUnit, vehicle?.odometer?.mileageInKm) {
+    val impact = remember(history, sessionCosts, fuelPrice, comparisonFuel, effectiveGridCo2, usableKwh, grossKwh, spec.energyPricePerUnit, vehicle?.odometer?.mileageInKm) {
         val events = history.refuelEvents(maxEvents = 50).filter { it.isElectric }
         val defaultPricePerKwh = spec.energyPricePerUnit ?: 0.0
         val inputs = events.map { ev ->
@@ -147,10 +153,11 @@ internal fun EvImpactCard(
         EvImpactCalculator.compute(
             sessions = inputs,
             trackedKm = trackedKm,
-            petrolPricePerLiter = petrolPrice,
+            petrolPricePerLiter = fuelPrice,
             fallbackGridCo2GPerKwh = effectiveGridCo2,
             odometerKm = vehicle?.odometer?.mileageInKm?.toInt(),
             grossBatteryKwh = grossKwh,
+            fuel = comparisonFuel,
         )
     }
 
@@ -198,7 +205,7 @@ internal fun EvImpactCard(
                             fontWeight = FontWeight.SemiBold,
                             color = if (impact.co2SavedKg >= 0) scheme.primary else scheme.error,
                         )
-                        MicroLabel("CO₂ saved vs petrol")
+                        MicroLabel("CO₂ saved vs ${comparisonFuel.label}")
                         if (impact.treesEquivalent >= 0.1) {
                             Spacer(Modifier.height(2.dp))
                             Text(
@@ -208,7 +215,18 @@ internal fun EvImpactCard(
                             )
                         }
                     }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable {
+                                val updated = settings.copy(compareDiesel = !settings.compareDiesel)
+                                settings = updated
+                                EvImpactPrefs.save(context, updated)
+                            }
+                            .padding(vertical = 2.dp),
+                        horizontalAlignment = Alignment.End,
+                    ) {
                         val sign = if (impact.moneySavedHome >= 0) "+" else "-"
                         Text(
                             text = "$sign${currency.format(abs(impact.moneySavedHome), 0)}",
@@ -216,13 +234,7 @@ internal fun EvImpactCard(
                             fontWeight = FontWeight.SemiBold,
                             color = if (impact.moneySavedHome >= 0) scheme.primary else scheme.error,
                         )
-                        MicroLabel("Saved vs petrol")
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "vs ${currency.format(petrolPrice, 2)}/L",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant,
-                        )
+                        MicroLabel("Saved vs ${comparisonFuel.label} ⇄")
                     }
                 }
 
@@ -231,7 +243,7 @@ internal fun EvImpactCard(
                 // Energy equivalence summary
                 val eqText = buildString {
                     append("${String.format(Locale.ROOT, "%.1f", impact.totalKwh)} kWh charged")
-                    append(" ≈ ${String.format(Locale.ROOT, "%.1f", impact.equivalentPetrolLiters)} L petrol work")
+                    append(" ≈ ${String.format(Locale.ROOT, "%.1f", impact.equivalentPetrolLiters)} L ${comparisonFuel.label} work")
                     impact.rawPetrolEqLPer100Km?.let { raw ->
                         append(" · ${String.format(Locale.ROOT, "%.1f", raw)} L/100 km raw eq.")
                     }
@@ -254,14 +266,14 @@ internal fun EvImpactCard(
                 )
                 Spacer(Modifier.height(8.dp))
                 Co2BarRow(
-                    label = "Petrol equivalent",
+                    label = "${comparisonFuel.label.replaceFirstChar { it.uppercase() }} equivalent",
                     valueText = formatCo2(impact.petrolCo2Kg),
                     fraction = (impact.petrolCo2Kg / maxCo2).toFloat().coerceIn(0f, 1f),
                     barColor = scheme.onSurfaceVariant.copy(alpha = 0.55f),
                 )
             } else {
                 Text(
-                    text = "Charge your car once to start tracking CO₂ and fuel savings vs petrol ($gridSourceLabel).",
+                    text = "Charge your car once to start tracking CO₂ and fuel savings vs ${comparisonFuel.label} ($gridSourceLabel).",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -299,7 +311,7 @@ internal fun EvImpactCard(
                 val debtStr = formatCo2(pb.batteryDebtKg)
                 val breakEvenStr = distUnit.formatDistance(pb.breakEvenKm.toDouble())
                 val statusText = if (pb.isPaidOff) {
-                    "Est. $debtStr battery mfg. debt paid off around $breakEvenStr — now ${formatCo2(pb.netAheadKg)} net ahead of petrol."
+                    "Est. $debtStr battery mfg. debt paid off around $breakEvenStr — now ${formatCo2(pb.netAheadKg)} net ahead of ${comparisonFuel.label}."
                 } else {
                     val remainingKm = (pb.breakEvenKm - pb.odometerKm).coerceAtLeast(0)
                     "Est. $debtStr battery mfg. debt breaks even around $breakEvenStr (~${distUnit.formatDistance(remainingKm.toDouble())} to go)."
@@ -316,7 +328,8 @@ internal fun EvImpactCard(
     if (showEditDialog) {
         EvImpactSettingsDialog(
             current = settings,
-            defaultPetrolPrice = EvImpactCalculator.defaultPetrolPricePerLiter(currency),
+            defaultPetrolPrice = EvImpactCalculator.defaultFuelPricePerLiter(currency, ComparisonFuel.Petrol),
+            defaultDieselPrice = EvImpactCalculator.defaultFuelPricePerLiter(currency, ComparisonFuel.Diesel),
             currencySymbol = currency.symbol,
             countryCode = countryCode,
             onDismiss = { showEditDialog = false },
@@ -376,6 +389,7 @@ private fun Co2BarRow(
 private fun EvImpactSettingsDialog(
     current: EvImpactSettings,
     defaultPetrolPrice: Double,
+    defaultDieselPrice: Double,
     currencySymbol: String,
     countryCode: String,
     onDismiss: () -> Unit,
@@ -383,6 +397,9 @@ private fun EvImpactSettingsDialog(
 ) {
     var petrolText by remember {
         mutableStateOf(current.petrolPriceOverride?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "")
+    }
+    var dieselText by remember {
+        mutableStateOf(current.dieselPriceOverride?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "")
     }
     var gridMode by remember { mutableStateOf(current.gridMode) }
     var customCo2Text by remember {
@@ -399,6 +416,15 @@ private fun EvImpactSettingsDialog(
                     onValueChange = { petrolText = it },
                     label = { Text("Petrol price ($currencySymbol / L)") },
                     placeholder = { Text(String.format(Locale.ROOT, "%.2f (default)", defaultPetrolPrice)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                AppOutlinedTextField(
+                    value = dieselText,
+                    onValueChange = { dieselText = it },
+                    label = { Text("Diesel price ($currencySymbol / L)") },
+                    placeholder = { Text(String.format(Locale.ROOT, "%.2f (default)", defaultDieselPrice)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
@@ -445,11 +471,13 @@ private fun EvImpactSettingsDialog(
             TextButton(
                 onClick = {
                     val parsedPrice = petrolText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
+                    val parsedDiesel = dieselText.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }
                     val parsedCo2 = customCo2Text.trim().toDoubleOrNull()?.coerceIn(0.0, 1500.0)
                         ?: current.customGridCo2GPerKwh
                     onSave(
-                        EvImpactSettings(
+                        current.copy(
                             petrolPriceOverride = parsedPrice,
+                            dieselPriceOverride = parsedDiesel,
                             gridMode = gridMode,
                             customGridCo2GPerKwh = parsedCo2,
                         ),

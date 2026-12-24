@@ -10,6 +10,19 @@ import kotlin.math.max
  * equivalent liter of petrol at the wheels) so savings adapt automatically to real
  * driving conditions (city/highway, winter/summer) without guessing a fixed L/100km.
  */
+enum class ComparisonFuel(
+    val label: String,
+    val kwhPerLiter: Double,
+    val iceEfficiency: Double,
+    val co2KgPerLiter: Double,
+) {
+    Petrol("petrol", 8.9, 0.28, 2.31),
+    Diesel("diesel", 9.9, 0.35, 2.68);
+
+    val kwhPerEquivLiter: Double
+        get() = (kwhPerLiter * iceEfficiency) / EvImpactCalculator.EV_DRIVETRAIN_EFFICIENCY
+}
+
 object EvImpactCalculator {
     const val PETROL_KWH_PER_LITER = 8.9
     const val EV_DRIVETRAIN_EFFICIENCY = 0.88
@@ -18,6 +31,27 @@ object EvImpactCalculator {
     const val PETROL_CO2_KG_PER_LITER = 2.31
     const val BATTERY_MFG_CO2_KG_PER_GROSS_KWH = 85.0
     const val TREE_CO2_KG_PER_YEAR = 21.0
+
+    /** Sensible default fuel price per liter in the user's selected currency. */
+    fun defaultFuelPricePerLiter(currency: AppCurrency, fuel: ComparisonFuel = ComparisonFuel.Petrol): Double =
+        when (fuel) {
+            ComparisonFuel.Petrol -> defaultPetrolPricePerLiter(currency)
+            ComparisonFuel.Diesel -> when (currency) {
+                AppCurrency.CZK -> 36.5
+                AppCurrency.EUR -> 1.62
+                AppCurrency.USD -> 0.98
+                AppCurrency.GBP -> 1.48
+                AppCurrency.PLN -> 6.45
+                AppCurrency.CHF -> 1.84
+                AppCurrency.SEK -> 18.0
+                AppCurrency.NOK -> 20.5
+                AppCurrency.DKK -> 13.8
+                AppCurrency.HUF -> 620.0
+                AppCurrency.AUD -> 1.90
+                AppCurrency.NZD -> 2.15
+                AppCurrency.ZAR -> 21.5
+            }
+        }
 
     /** Sensible default petrol price per liter in the user's selected currency. */
     fun defaultPetrolPricePerLiter(currency: AppCurrency): Double = when (currency) {
@@ -121,6 +155,7 @@ object EvImpactCalculator {
         fallbackGridCo2GPerKwh: Double,
         odometerKm: Int?,
         grossBatteryKwh: Double?,
+        fuel: ComparisonFuel = ComparisonFuel.Petrol,
         /** Estimated average kWh/100km used for lifetime payback when tracked sessions are short. */
         fallbackKwhPer100Km: Double = 16.5,
     ): ImpactSummary {
@@ -129,16 +164,16 @@ object EvImpactCalculator {
         val evCo2Kg = sessions.sumOf { (it.kwh * it.gridCo2GPerKwh) / 1000.0 }
         val avgGrid = if (totalKwh > 0.0) (evCo2Kg * 1000.0) / totalKwh else fallbackGridCo2GPerKwh
 
-        val equivPetrolLiters = totalKwh / KWH_PER_EQUIV_LITER
-        val petrolCo2Kg = equivPetrolLiters * PETROL_CO2_KG_PER_LITER
-        val co2SavedKg = petrolCo2Kg - evCo2Kg
+        val equivFuelLiters = totalKwh / fuel.kwhPerEquivLiter
+        val fuelCo2Kg = equivFuelLiters * fuel.co2KgPerLiter
+        val co2SavedKg = fuelCo2Kg - evCo2Kg
         val trees = co2SavedKg / TREE_CO2_KG_PER_YEAR
 
-        val petrolSpend = equivPetrolLiters * petrolPricePerLiter
-        val moneySaved = petrolSpend - evSpend
+        val fuelSpend = equivFuelLiters * petrolPricePerLiter
+        val moneySaved = fuelSpend - evSpend
 
         val rawEqLPer100 = if (trackedKm >= 10.0 && totalKwh > 0.0) {
-            (totalKwh / PETROL_KWH_PER_LITER) / (trackedKm / 100.0)
+            (totalKwh / fuel.kwhPerLiter) / (trackedKm / 100.0)
         } else {
             null
         }
@@ -151,8 +186,8 @@ object EvImpactCalculator {
             }
             val debtKg = grossBatteryKwh * BATTERY_MFG_CO2_KG_PER_GROSS_KWH
             val evCo2PerKmKg = (kwhPer100 / 100.0) * (avgGrid / 1000.0)
-            val petrolCo2PerKmKg = ((kwhPer100 / 100.0) / KWH_PER_EQUIV_LITER) * PETROL_CO2_KG_PER_LITER
-            val savedPerKmKg = max(0.001, petrolCo2PerKmKg - evCo2PerKmKg)
+            val fuelCo2PerKmKg = ((kwhPer100 / 100.0) / fuel.kwhPerEquivLiter) * fuel.co2KgPerLiter
+            val savedPerKmKg = max(0.001, fuelCo2PerKmKg - evCo2PerKmKg)
             val lifetimeSavedKg = odometerKm * savedPerKmKg
             val breakEvenKm = (debtKg / savedPerKmKg).toInt()
             CarbonPayback(
@@ -173,13 +208,13 @@ object EvImpactCalculator {
             totalKwh = totalKwh,
             trackedKm = trackedKm,
             rawPetrolEqLPer100Km = rawEqLPer100,
-            equivalentPetrolLiters = equivPetrolLiters,
+            equivalentPetrolLiters = equivFuelLiters,
             evCo2Kg = evCo2Kg,
-            petrolCo2Kg = petrolCo2Kg,
+            petrolCo2Kg = fuelCo2Kg,
             co2SavedKg = co2SavedKg,
             treesEquivalent = trees,
             evSpendHome = evSpend,
-            petrolSpendHome = petrolSpend,
+            petrolSpendHome = fuelSpend,
             moneySavedHome = moneySaved,
             avgGridCo2GPerKwh = avgGrid,
             carbonPayback = payback,
