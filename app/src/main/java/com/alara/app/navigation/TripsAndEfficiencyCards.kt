@@ -500,8 +500,6 @@ private fun TripDetailSheet(
                     Text(
                         headerTitle,
                         style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     if (routeLabel != null) {
                         MicroLabel(dateTimeStr)
@@ -517,22 +515,45 @@ private fun TripDetailSheet(
             }
             StatStrip(timeStats, bordered = false)
 
-            // Start & end times
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Start", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-                Text(
-                    formatEpochMs(trip.startTs, "d MMM, HH:mm"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                )
+            // Start & end times + full places/addresses
+            val startPlaceLabel = matchSavedPlace(trip.startLat, trip.startLon, savedPlaces)?.name
+            val endPlaceLabel = matchSavedPlace(trip.endLat, trip.endLon, savedPlaces)?.name
+            val fullStart = listOfNotNull(startPlaceLabel, trip.startAddress?.takeIf { it.isNotBlank() }).distinct().joinToString(" · ")
+            val fullEnd = listOfNotNull(endPlaceLabel, trip.endAddress?.takeIf { it.isNotBlank() }).distinct().joinToString(" · ")
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Start", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                    Text(
+                        formatEpochMs(trip.startTs, "d MMM, HH:mm"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                if (fullStart.isNotBlank()) {
+                    Text(
+                        fullStart,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("End", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-                Text(
-                    formatEpochMs(trip.endTs, "d MMM, HH:mm"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("End", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                    Text(
+                        formatEpochMs(trip.endTs, "d MMM, HH:mm"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                if (fullEnd.isNotBlank()) {
+                    Text(
+                        fullEnd,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
             }
 
             Hairline()
