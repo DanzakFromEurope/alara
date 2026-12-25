@@ -570,7 +570,7 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                             broadcastIntent(context, ACTION_TOGGLE_CLIMATE, rcBase + 12, widgetId),
                         )
                     } else {
-                        views.setViewVisibility(R.id.widget_compact_climate_btn, View.GONE)
+                        views.setViewVisibility(R.id.widget_compact_climate_btn, View.INVISIBLE)
                     }
                 }
 
