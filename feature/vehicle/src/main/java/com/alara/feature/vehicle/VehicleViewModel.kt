@@ -66,9 +66,18 @@ class VehicleViewModel(
         }
     }
 
-    /** Quota-aware refresh; on rate limit the cached state stays and [DetailState.rateLimited] is set. */
-    fun refresh() {
+    private var lastRefreshRequestMs: Long = 0L
+
+    /**
+     * Quota-aware refresh; on rate limit the cached state stays and [DetailState.rateLimited] is set.
+     * Pulling to refresh twice within 10 seconds forces a live API fetch ([forceApi] = true),
+     * bypassing the 2-minute cloud cache.
+     */
+    fun refresh(forceApi: Boolean = false) {
         if (refreshJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        val effectiveForceApi = forceApi || (now - lastRefreshRequestMs in 1..10_000L)
+        lastRefreshRequestMs = now
         refreshJob = viewModelScope.launch {
             state = state.copy(isRefreshing = true, error = null, rateLimited = false)
             try {
@@ -77,7 +86,7 @@ class VehicleViewModel(
                     state = state.copy(isLoading = false, isRefreshing = false, error = "Vehicle's account not found")
                     return@launch
                 }
-                when (val outcome = repository.refreshVehicle(account, vin)) {
+                when (val outcome = repository.refreshVehicle(account, vin, forceApi = effectiveForceApi)) {
                     is VehicleRepository.RefreshOutcome.Fresh -> {
                         state = state.copy(isLoading = false, isRefreshing = false)
                         loadOutsideTemperature()
@@ -115,7 +124,7 @@ class VehicleViewModel(
                     is CommandOutcome.Accepted -> {
                         state = state.copy(snackbar = "${command.label()} — sent")
                         delay(COMMAND_SETTLE_DELAY_MS)
-                        refresh()
+                        refresh(forceApi = true)
                     }
                     is CommandOutcome.Rejected ->
                         state = state.copy(pendingCommand = null, snackbar = outcome.error.toUserMessage())
