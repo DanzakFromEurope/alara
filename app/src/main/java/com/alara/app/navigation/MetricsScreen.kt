@@ -832,11 +832,20 @@ private fun RefuelCostCard(
     val tariffApplicable = capacity?.unit == CapacityUnit.KWh || events.any { it.isElectric }
     // Electric sessions without a manual cost entry are priced with the tariff rate for their
     // time window, falling back to the flat default price.
+    val regionalFuelPrice = remember(homeCurrency, vehicle, spec) {
+        val modelHint = listOfNotNull(spec.engine, spec.trim, vehicle?.name).joinToString(" ")
+        val fuel = if (modelHint.contains("tdi", ignoreCase = true)) {
+            com.alara.core.model.ComparisonFuel.Diesel
+        } else {
+            com.alara.core.model.ComparisonFuel.Petrol
+        }
+        com.alara.core.model.EvImpactCalculator.defaultFuelPricePerLiter(homeCurrency, fuel)
+    }
     fun defaultPriceFor(ev: RefuelEvent): Double? {
         if (ev.isElectric && sessionCosts[ev.sessionKey] == null) {
             return tariffConfig.effectivePriceForSession(ev.startTs, ev.ts) ?: spec.energyPricePerUnit
         }
-        return spec.energyPricePerUnit
+        return spec.energyPricePerUnit ?: if (!ev.isElectric) regionalFuelPrice else null
     }
     fun isOffPeakSession(ev: RefuelEvent): Boolean =
         tariffConfig.enabled && ev.isElectric && tariffConfig.isOffPeak((ev.startTs + ev.ts) / 2)
@@ -904,7 +913,7 @@ private fun RefuelCostCard(
                     val price = if (ev.isElectric) {
                         tariffConfig.effectivePriceForSession(ev.startTs, ev.ts) ?: spec.energyPricePerUnit
                     } else {
-                        spec.energyPricePerUnit
+                        spec.energyPricePerUnit ?: regionalFuelPrice
                     }
                     if (price != null) units * price else null
                 }
