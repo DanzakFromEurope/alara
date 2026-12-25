@@ -492,6 +492,7 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                 views.setTextColor(R.id.widget_compact_name, palette.textPrimary)
                 views.setTextColor(R.id.widget_compact_energy, palette.accentColor)
                 views.setTextColor(R.id.widget_compact_range, palette.textSecondary)
+                views.setTextColor(R.id.widget_compact_updated, palette.textSecondary)
                 views.setInt(R.id.widget_compact_refresh_btn, "setColorFilter", palette.textSecondary)
                 views.setInt(R.id.widget_compact_next, "setColorFilter", palette.textSecondary)
 
@@ -551,10 +552,10 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                         pct?.let { "${it.roundToInt()}%" } ?: "—",
                     )
 
-                    if (isCharging) {
-                        val soc = vehicle.charging?.batterySocInPercent ?: pct?.roundToInt() ?: 0
+                    if (pct != null) {
+                        val level = (vehicle.charging?.batterySocInPercent ?: pct.roundToInt()).coerceIn(0, 100)
                         views.setViewVisibility(R.id.widget_compact_charging_progress, View.VISIBLE)
-                        views.setProgressBar(R.id.widget_compact_charging_progress, 100, soc.coerceIn(0, 100), false)
+                        views.setProgressBar(R.id.widget_compact_charging_progress, 100, level, false)
                     } else {
                         views.setViewVisibility(R.id.widget_compact_charging_progress, View.GONE)
                     }
@@ -562,9 +563,13 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                     val rangeKm = vehicle.fuelStatus?.totalRangeInKm
                         ?: vehicle.charging?.batteryRangeInMeters?.let { it / 1000.0 }
                     val rangeText = rangeKm?.let { "${it.roundToInt()} km" } ?: "—"
-                    val statusOrRange = WidgetPrefs.activeStatus(context)
-                        ?: if (isCharging) "Charging · $rangeText" else rangeText
-                    views.setTextViewText(R.id.widget_compact_range, statusOrRange)
+                    views.setTextViewText(
+                        R.id.widget_compact_range,
+                        if (isCharging) "Charging · $rangeText" else rangeText,
+                    )
+                    val updatedText = WidgetPrefs.activeStatus(context)
+                        ?: "Updated ${formatEpochMs(vehicle.fetchedAtEpochMs, "HH:mm")}"
+                    views.setTextViewText(R.id.widget_compact_updated, updatedText)
 
                     val ops = vehicle.operations.associateBy { it.name }
                     val supportsClimate = "startAirConditioning" in ops ||

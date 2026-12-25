@@ -57,14 +57,13 @@
             android:layout_height="wrap_content"
             android:text="81%"
             android:textColor="#FFA3E635"
-            android:textSize="28sp"
+            android:textSize="32sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_compact_range"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="210 km"
@@ -75,11 +74,21 @@
             android:id="@+id/widget_compact_charging_progress"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="4dp"
-            android:layout_marginTop="6dp"
+            android:layout_height="5dp"
+            android:layout_marginTop="8dp"
             android:max="100"
-            android:progress="81"
-            android:visibility="gone" />
+            android:progress="81" />
+
+        <TextView
+            android:id="@+id/widget_compact_updated"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Updated 11:30"
+            android:textColor="#FF94A3B8"
+            android:textSize="10sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -91,20 +100,20 @@
         <TextView
             android:id="@+id/widget_compact_climate_btn"
             android:layout_width="0dp"
-            android:layout_height="30dp"
+            android:layout_height="32dp"
             android:layout_weight="1"
             android:background="@drawable/widget_action_bg_dark"
             android:gravity="center"
             android:maxLines="1"
             android:text="AC 22°"
             android:textColor="#FFF1F5F9"
-            android:textSize="11sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/widget_compact_refresh_btn"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:layout_marginStart="6dp"
             android:background="@drawable/widget_action_bg_dark"
             android:contentDescription="Refresh vehicle"
