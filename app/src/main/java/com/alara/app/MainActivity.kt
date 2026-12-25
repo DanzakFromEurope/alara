@@ -105,9 +105,16 @@ class MainActivity : ComponentActivity() {
 
     private fun handleOAuthIntent(intent: Intent?, container: AppContainer) {
         val data = intent?.data ?: return
-        if (data.scheme == BuildConfig.GOOGLE_OAUTH_SCHEME && data.path == "/oauth2redirect") {
-            lifecycleScope.launch {
-                container.cloudSyncManager.completeGoogleDriveAuth(data)
+        when {
+            data.scheme == BuildConfig.GOOGLE_OAUTH_SCHEME && data.path == "/oauth2redirect" -> {
+                lifecycleScope.launch {
+                    container.cloudSyncManager.completeGoogleDriveAuth(data)
+                }
+            }
+            data.scheme == "com.alara.app" && data.host == "auth" && data.path == "/onedrive" -> {
+                lifecycleScope.launch {
+                    container.cloudSyncManager.completeOneDriveAuth(data)
+                }
             }
         }
     }

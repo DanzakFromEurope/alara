@@ -10,6 +10,7 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 val googleDriveClientId: String = localProps.getProperty("GOOGLE_DRIVE_CLIENT_ID", "").trim()
+val oneDriveClientId: String = localProps.getProperty("ONEDRIVE_CLIENT_ID", "").trim()
 val googleOAuthScheme: String = if (googleDriveClientId.endsWith(".apps.googleusercontent.com")) {
     "com.googleusercontent.apps." + googleDriveClientId.removeSuffix(".apps.googleusercontent.com")
 } else {
@@ -33,6 +34,7 @@ android {
         versionName = "0.6.0 ($gitShortSha)"
         buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"$googleDriveClientId\"")
         buildConfigField("String", "GOOGLE_OAUTH_SCHEME", "\"$googleOAuthScheme\"")
+        buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"$oneDriveClientId\"")
         manifestPlaceholders["googleOAuthScheme"] = googleOAuthScheme
     }
 

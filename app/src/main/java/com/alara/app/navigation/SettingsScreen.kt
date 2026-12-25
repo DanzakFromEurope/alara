@@ -824,6 +824,7 @@ private fun CloudSyncCard(
     var showImportPassDialog by remember { mutableStateOf(false) }
     var showFilePassDialog by remember { mutableStateOf(false) }
     var showUnlockFileDialog by remember { mutableStateOf(false) }
+    var showWebDavDialog by remember { mutableStateOf(false) }
 
     val createLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
@@ -894,6 +895,27 @@ private fun CloudSyncCard(
                     }
                     Spacer(Modifier.height(8.dp))
                 }
+                if (manager.isOneDriveConfigured) {
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            val res = manager.startOneDriveSignIn(context)
+                            if (res.isFailure) {
+                                onSnackbar(res.exceptionOrNull()?.message ?: "Could not open OneDrive sign-in")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Connect OneDrive", maxLines = 1, softWrap = false)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { showWebDavDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Connect WebDAV (Nextcloud / NAS)", maxLines = 1, softWrap = false)
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1088,6 +1110,21 @@ private fun CloudSyncCard(
         }
     }
 
+    if (showWebDavDialog) {
+        WebDavConfigSheet(
+            onDismiss = { showWebDavDialog = false },
+            onConnect = { url, user, pass ->
+                showWebDavDialog = false
+                scope.launch {
+                    val res = manager.connectWebDav(url, user, pass)
+                    onSnackbar(res.message)
+                    if (res.needsFilePassphrase) showUnlockFileDialog = true
+                    else if (res.needsPassphraseToImportKeys) showImportPassDialog = true
+                }
+            },
+        )
+    }
+
     if (showFilePassDialog) {
         PassphraseDialog(
             title = if (status.isFileEncrypted) "Change file password" else "Password-protect sync file",
@@ -1164,6 +1201,100 @@ private fun CloudSyncCard(
                 }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WebDavConfigSheet(
+    onDismiss: () -> Unit,
+    onConnect: (url: String, username: String, password: String) -> Unit,
+) {
+    var url by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = scheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    AppIcons.CloudSync,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    "Connect WebDAV",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Hairline()
+            Text(
+                "Enter your Nextcloud, OwnCloud, or NAS WebDAV folder or file URL. If you enter a folder URL, Alara will sync alara-sync.json inside it.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            com.alara.core.ui.components.AppOutlinedTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = { Text("WebDAV URL (https://…)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            com.alara.core.ui.components.AppOutlinedTextField(
+                value = username,
+                onValueChange = { username = it },
+                label = { Text("Username (optional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            com.alara.core.ui.components.AppOutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("Password / App password") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = { onConnect(url, username, password) },
+                    enabled = url.trim().startsWith("http://") || url.trim().startsWith("https://"),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Connect & sync")
+                }
+            }
+        }
     }
 }
 

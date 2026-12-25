@@ -89,9 +89,12 @@ class CloudSyncManager(
     private val gson: Gson = GsonBuilder().create()
     private val syncMutex = Mutex()
     private val googleDriveBackend = GoogleDriveSyncBackend(context)
+    private val oneDriveBackend = OneDriveSyncBackend(context)
+    private val webDavBackend = WebDavSyncBackend(context)
     @Volatile private var lastPullEpochMs: Long = 0L
 
     val isGoogleDriveConfigured: Boolean get() = googleDriveBackend.isConfigured
+    val isOneDriveConfigured: Boolean get() = oneDriveBackend.isConfigured
 
     private val _status = MutableStateFlow(loadStatus())
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
@@ -161,6 +164,43 @@ class CloudSyncManager(
         return syncNow()
     }
 
+    fun startOneDriveSignIn(activityContext: Context): Result<Unit> =
+        oneDriveBackend.startAuth(activityContext)
+
+    suspend fun completeOneDriveAuth(redirectUri: Uri): SyncResult {
+        val authRes = oneDriveBackend.handleAuthRedirect(redirectUri)
+        if (authRes.isFailure) {
+            val msg = authRes.exceptionOrNull()?.message ?: "OneDrive sign-in failed"
+            prefs.edit().putString(KEY_LAST_ERROR, msg).putString(KEY_LAST_MSG, msg).apply()
+            _status.value = loadStatus()
+            return SyncResult(false, msg)
+        }
+        prefs.edit()
+            .putString(KEY_PROVIDER, SyncProviderType.ONEDRIVE.name)
+            .putString(KEY_URI, "onedrive://Alara/alara-sync.json")
+            .putString(KEY_NAME, "alara-sync.json")
+            .remove(KEY_LAST_ERROR)
+            .apply()
+        _status.value = loadStatus()
+        return syncNow()
+    }
+
+    suspend fun connectWebDav(url: String, username: String, password: String): SyncResult {
+        val normalized = runCatching { webDavBackend.configure(url, username, password) }
+            .getOrElse { e ->
+                val msg = e.message ?: "Invalid WebDAV configuration"
+                return SyncResult(false, msg)
+            }
+        prefs.edit()
+            .putString(KEY_PROVIDER, SyncProviderType.WEBDAV.name)
+            .putString(KEY_URI, normalized)
+            .putString(KEY_NAME, webDavBackend.displayName)
+            .remove(KEY_LAST_ERROR)
+            .apply()
+        _status.value = loadStatus()
+        return syncNow()
+    }
+
     private fun activeBackend(): SyncBackend? {
         val uriStr = prefs.getString(KEY_URI, null)?.takeIf { it.isNotBlank() } ?: return null
         val providerName = prefs.getString(KEY_PROVIDER, null)
@@ -173,9 +213,8 @@ class CloudSyncManager(
                 displayName = prefs.getString(KEY_NAME, null) ?: "alara-sync.json",
             )
             SyncProviderType.GOOGLE_DRIVE -> if (googleDriveBackend.isSignedIn()) googleDriveBackend else null
-            SyncProviderType.ONEDRIVE,
-            SyncProviderType.WEBDAV,
-            -> null
+            SyncProviderType.ONEDRIVE -> if (oneDriveBackend.isSignedIn()) oneDriveBackend else null
+            SyncProviderType.WEBDAV -> if (webDavBackend.isConfigured()) webDavBackend else null
         }
     }
 
