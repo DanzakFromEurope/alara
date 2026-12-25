@@ -38,6 +38,14 @@ object WidgetPrefs {
             .apply()
     }
 
+    fun clearStatus(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_STATUS_MSG)
+            .remove(KEY_STATUS_TS)
+            .apply()
+    }
+
     fun activeStatus(context: Context, nowMs: Long = System.currentTimeMillis()): String? {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val ts = prefs.getLong(KEY_STATUS_TS, 0L)

@@ -105,6 +105,7 @@ class VehicleSyncWorker(
                     )
                 }
             }
+            com.alara.app.widget.WidgetPrefs.clearStatus(applicationContext)
             VehicleWidgetProvider.requestUpdate(applicationContext)
             Result.success()
         } catch (e: CancellationException) {

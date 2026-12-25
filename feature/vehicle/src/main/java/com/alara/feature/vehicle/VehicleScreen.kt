@@ -168,6 +168,8 @@ fun VehicleScreen(
     entrance: CarEntrance = CarEntrance.DriveIn,
     carCount: Int = 1,
     currentCarIndex: Int = 0,
+    promptStopCharge: Boolean = false,
+    onPromptStopChargeConsumed: () -> Unit = {},
     onSwipeNextCar: (() -> Unit)? = null,
     onSwipePreviousCar: (() -> Unit)? = null,
     onSchedulesChanged: () -> Unit = {},
@@ -182,6 +184,12 @@ fun VehicleScreen(
     var showReorderActionsDialog by remember { mutableStateOf(false) }
     var refuelPromptEvent by remember { mutableStateOf<RefuelEvent?>(null) }
     var confirmStopCharging by remember { mutableStateOf(false) }
+    LaunchedEffect(promptStopCharge) {
+        if (promptStopCharge) {
+            confirmStopCharging = true
+            onPromptStopChargeConsumed()
+        }
+    }
     var showManagePresetsDialog by remember { mutableStateOf(false) }
 
     fun dispatchCommand(command: VehicleCommand) {

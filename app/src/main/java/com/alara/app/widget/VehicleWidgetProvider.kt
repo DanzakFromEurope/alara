@@ -65,6 +65,8 @@ class VehicleWidgetProvider : AppWidgetProvider() {
     companion object {
         /** VIN the widget's card opens, so a tap lands on the car whose data is shown. */
         const val EXTRA_VIN = "com.alara.app.widget.EXTRA_VIN"
+        /** When true, MainActivity opens the Stop Charging confirmation prompt immediately. */
+        const val EXTRA_PROMPT_STOP_CHARGE = "com.alara.app.widget.EXTRA_PROMPT_STOP_CHARGE"
 
         private const val ACTION_REFRESH = "com.alara.app.widget.ACTION_REFRESH"
         private const val ACTION_PAGE = "com.alara.app.widget.ACTION_PAGE"
@@ -124,12 +126,13 @@ class VehicleWidgetProvider : AppWidgetProvider() {
 
         private fun refreshShownCar(context: Context, widgetId: Int) {
             scope.launch {
-                val vin = widgetState(context, widgetId)?.vin
-                if (vin != null) {
-                    WidgetPrefs.setStatus(context, "Refreshing…")
-                    requestUpdate(context)
-                    enqueueSingleCarRefresh(context, vin, delaySeconds = 0L)
-                }
+                val app = context.applicationContext as? AlaraApplication ?: return@launch
+                val vin = widgetState(context, widgetId)?.vin ?: return@launch
+                WidgetPrefs.setStatus(context, "Refreshing…")
+                requestUpdate(context)
+                runCatching { app.container.vehicleRepository.refreshByVin(vin) }
+                WidgetPrefs.clearStatus(context)
+                requestUpdate(context)
             }
         }
 
@@ -440,7 +443,12 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                             views.setTextColor(R.id.widget_action_charge, palette.accentColor)
                             views.setOnClickPendingIntent(
                                 R.id.widget_action_charge,
-                                openAppPendingIntent(context, state.vin, requestCode = rcBase + 5),
+                                openAppPendingIntent(
+                                    context,
+                                    state.vin,
+                                    requestCode = rcBase + 5,
+                                    promptStopCharge = true,
+                                ),
                             )
                         } else {
                             views.setTextViewText(R.id.widget_action_charge, "Start charge")
@@ -587,10 +595,16 @@ class VehicleWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun openAppPendingIntent(context: Context, vin: String?, requestCode: Int): PendingIntent {
+        private fun openAppPendingIntent(
+            context: Context,
+            vin: String?,
+            requestCode: Int,
+            promptStopCharge: Boolean = false,
+        ): PendingIntent {
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 if (vin != null) putExtra(EXTRA_VIN, vin)
+                if (promptStopCharge) putExtra(EXTRA_PROMPT_STOP_CHARGE, true)
             }
             return PendingIntent.getActivity(
                 context,
