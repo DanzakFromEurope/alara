@@ -22,7 +22,7 @@
             android:maxLines="1"
             android:text="Citigo"
             android:textColor="#FFF1F5F9"
-            android:textSize="14sp"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
         <TextView
@@ -57,18 +57,29 @@
             android:layout_height="wrap_content"
             android:text="81%"
             android:textColor="#FFA3E635"
-            android:textSize="26sp"
+            android:textSize="28sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_compact_range"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="210 km"
             android:textColor="#FF94A3B8"
-            android:textSize="12sp" />
+            android:textSize="13sp" />
+
+        <ProgressBar
+            android:id="@+id/widget_compact_charging_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:layout_marginTop="6dp"
+            android:max="100"
+            android:progress="81"
+            android:visibility="gone" />
     </LinearLayout>
 
     <LinearLayout
@@ -80,7 +91,7 @@
         <TextView
             android:id="@+id/widget_compact_climate_btn"
             android:layout_width="0dp"
-            android:layout_height="28dp"
+            android:layout_height="30dp"
             android:layout_weight="1"
             android:background="@drawable/widget_action_bg_dark"
             android:gravity="center"
@@ -92,12 +103,12 @@
 
         <ImageButton
             android:id="@+id/widget_compact_refresh_btn"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
             android:layout_marginStart="6dp"
             android:background="@drawable/widget_action_bg_dark"
             android:contentDescription="Refresh vehicle"
-            android:padding="5dp"
+            android:padding="6dp"
             android:src="@drawable/ic_widget_refresh" />
     </LinearLayout>
 </LinearLayout>

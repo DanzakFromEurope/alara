@@ -436,7 +436,7 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                         views.setViewVisibility(R.id.widget_action_charge, View.VISIBLE)
                         if (isCharging) {
                             // Safety: open the app to confirm stopping an active charge
-                            views.setTextViewText(R.id.widget_action_charge, "Stop in app")
+                            views.setTextViewText(R.id.widget_action_charge, "Stop charge")
                             views.setTextColor(R.id.widget_action_charge, palette.accentColor)
                             views.setOnClickPendingIntent(
                                 R.id.widget_action_charge,
@@ -511,7 +511,8 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.widget_compact_lock, View.GONE)
                     views.setTextViewText(R.id.widget_compact_energy, "—")
                     views.setTextViewText(R.id.widget_compact_range, "Open app")
-                    views.setViewVisibility(R.id.widget_compact_climate_btn, View.GONE)
+                    views.setViewVisibility(R.id.widget_compact_charging_progress, View.GONE)
+                    views.setViewVisibility(R.id.widget_compact_climate_btn, View.INVISIBLE)
                 } else {
                     val title = state.accountLabel?.takeIf { it.isNotBlank() } ?: vehicle.name ?: vehicle.vin
                     views.setTextViewText(R.id.widget_compact_name, title)
@@ -541,6 +542,14 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                         R.id.widget_compact_energy,
                         pct?.let { "${it.roundToInt()}%" } ?: "—",
                     )
+
+                    if (isCharging) {
+                        val soc = vehicle.charging?.batterySocInPercent ?: pct?.roundToInt() ?: 0
+                        views.setViewVisibility(R.id.widget_compact_charging_progress, View.VISIBLE)
+                        views.setProgressBar(R.id.widget_compact_charging_progress, 100, soc.coerceIn(0, 100), false)
+                    } else {
+                        views.setViewVisibility(R.id.widget_compact_charging_progress, View.GONE)
+                    }
 
                     val rangeKm = vehicle.fuelStatus?.totalRangeInKm
                         ?: vehicle.charging?.batteryRangeInMeters?.let { it / 1000.0 }
