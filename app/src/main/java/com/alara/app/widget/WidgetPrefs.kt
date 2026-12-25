@@ -44,4 +44,18 @@ object WidgetPrefs {
         if (ts == 0L || nowMs - ts > STATUS_TTL_MS) return null
         return prefs.getString(KEY_STATUS_MSG, null)?.takeIf { it.isNotBlank() }
     }
+
+    fun loadVinForWidget(context: Context, appWidgetId: Int): String? {
+        if (appWidgetId == android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID) return null
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("vin_$appWidgetId", null)
+    }
+
+    fun saveVinForWidget(context: Context, appWidgetId: Int, vin: String) {
+        if (appWidgetId == android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID) return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString("vin_$appWidgetId", vin)
+            .apply()
+    }
 }

@@ -71,6 +71,7 @@ class VehicleWidgetProvider : AppWidgetProvider() {
         private const val ACTION_TOGGLE_CLIMATE = "com.alara.app.widget.ACTION_TOGGLE_CLIMATE"
         private const val ACTION_START_CHARGING = "com.alara.app.widget.ACTION_START_CHARGING"
         private const val EXTRA_STEP = "step"
+        private const val EXTRA_WIDGET_ID = "widget_id"
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         /** Triggers an immediate redraw of all active Alara widgets (both 4×2 and 2×2). */
@@ -112,17 +113,18 @@ class VehicleWidgetProvider : AppWidgetProvider() {
         }
 
         fun handleSharedAction(context: Context, intent: Intent) {
+            val widgetId = intent.getIntExtra(EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
             when (intent.action) {
-                ACTION_REFRESH -> refreshShownCar(context)
-                ACTION_PAGE -> pageTo(context, intent.getIntExtra(EXTRA_STEP, 0))
-                ACTION_TOGGLE_CLIMATE -> toggleClimate(context)
-                ACTION_START_CHARGING -> startCharging(context)
+                ACTION_REFRESH -> refreshShownCar(context, widgetId)
+                ACTION_PAGE -> pageTo(context, intent.getIntExtra(EXTRA_STEP, 0), widgetId)
+                ACTION_TOGGLE_CLIMATE -> toggleClimate(context, widgetId)
+                ACTION_START_CHARGING -> startCharging(context, widgetId)
             }
         }
 
-        private fun refreshShownCar(context: Context) {
+        private fun refreshShownCar(context: Context, widgetId: Int) {
             scope.launch {
-                val vin = widgetState(context)?.vin
+                val vin = widgetState(context, widgetId)?.vin
                 if (vin != null) {
                     WidgetPrefs.setStatus(context, "Refreshing…")
                     requestUpdate(context)
@@ -131,25 +133,30 @@ class VehicleWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun pageTo(context: Context, step: Int) {
+        private fun pageTo(context: Context, step: Int, widgetId: Int) {
             if (step == 0) return
             scope.launch {
-                val state = widgetState(context)
+                val state = widgetState(context, widgetId)
                 val repo = (context.applicationContext as? AlaraApplication)
                     ?.container?.vehicleRepository
                 if (repo != null && state != null && state.vins.size > 1) {
                     val index = state.vins.indexOf(state.vin).coerceAtLeast(0)
-                    repo.setWidgetVehicleVin(state.vins[(index + step).mod(state.vins.size)])
+                    val nextVin = state.vins[(index + step).mod(state.vins.size)]
+                    if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                        WidgetPrefs.saveVinForWidget(context, widgetId, nextVin)
+                    } else {
+                        repo.setWidgetVehicleVin(nextVin)
+                    }
                 }
                 requestUpdate(context)
             }
         }
 
-        private fun toggleClimate(context: Context) {
+        private fun toggleClimate(context: Context, widgetId: Int) {
             scope.launch {
                 val app = context.applicationContext as? AlaraApplication ?: return@launch
                 val repo = app.container.vehicleRepository
-                val state = widgetState(context) ?: return@launch
+                val state = widgetState(context, widgetId) ?: return@launch
                 val vin = state.vin ?: return@launch
                 val vehicle = state.vehicle ?: return@launch
                 val account = repo.accounts.first().find { acc ->
@@ -187,11 +194,11 @@ class VehicleWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun startCharging(context: Context) {
+        private fun startCharging(context: Context, widgetId: Int) {
             scope.launch {
                 val app = context.applicationContext as? AlaraApplication ?: return@launch
                 val repo = app.container.vehicleRepository
-                val state = widgetState(context) ?: return@launch
+                val state = widgetState(context, widgetId) ?: return@launch
                 val vin = state.vin ?: return@launch
                 val account = repo.accounts.first().find { acc ->
                     acc.vehicleVins.any { VinValidator.normalize(it) == vin }
@@ -278,10 +285,11 @@ class VehicleWidgetProvider : AppWidgetProvider() {
             manager: AppWidgetManager,
             widgetIds: IntArray,
         ) {
-            val state = widgetState(context) ?: return
-            val vehicle = state.vehicle
             val palette = resolvePalette(context)
-            val views = RemoteViews(context.packageName, R.layout.widget_vehicle)
+            widgetIds.forEach { widgetId ->
+                val state = widgetState(context, widgetId) ?: return@forEach
+                val vehicle = state.vehicle
+                val views = RemoteViews(context.packageName, R.layout.widget_vehicle)
 
             // Apply theme colors
             views.setInt(R.id.widget_root, "setBackgroundResource", palette.cardBgRes)
@@ -302,16 +310,17 @@ class VehicleWidgetProvider : AppWidgetProvider() {
             views.setInt(R.id.widget_prev, "setColorFilter", palette.textSecondary)
             views.setInt(R.id.widget_next, "setColorFilter", palette.textSecondary)
 
-            val openPending = openAppPendingIntent(context, state.vin, requestCode = 0)
+            val rcBase = widgetId * 20
+            val openPending = openAppPendingIntent(context, state.vin, requestCode = rcBase)
             views.setOnClickPendingIntent(R.id.widget_root, openPending)
-            views.setOnClickPendingIntent(R.id.widget_refresh_btn, broadcastIntent(context, ACTION_REFRESH, 1))
+            views.setOnClickPendingIntent(R.id.widget_refresh_btn, broadcastIntent(context, ACTION_REFRESH, rcBase + 1, widgetId))
 
             if (state.vins.size > 1) {
                 val index = state.vins.indexOf(state.vin).coerceAtLeast(0)
                 views.setViewVisibility(R.id.widget_pager, View.VISIBLE)
                 views.setTextViewText(R.id.widget_page_label, "${index + 1}/${state.vins.size}")
-                views.setOnClickPendingIntent(R.id.widget_prev, pageIntent(context, -1, 2))
-                views.setOnClickPendingIntent(R.id.widget_next, pageIntent(context, 1, 3))
+                views.setOnClickPendingIntent(R.id.widget_prev, pageIntent(context, -1, rcBase + 2, widgetId))
+                views.setOnClickPendingIntent(R.id.widget_next, pageIntent(context, 1, rcBase + 3, widgetId))
             } else {
                 views.setViewVisibility(R.id.widget_pager, View.GONE)
             }
@@ -376,7 +385,7 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                 if (isCharging && charging != null) {
                     val soc = charging.batterySocInPercent ?: pct?.roundToInt() ?: 0
                     val parts = buildList {
-                        add("⚡ Charging")
+                        add("Charging")
                         charging.chargePowerInKw?.takeIf { it > 0.0 }?.let {
                             add(String.format(Locale.ROOT, "%.1f kW", it))
                         }
@@ -417,7 +426,7 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                         )
                         views.setOnClickPendingIntent(
                             R.id.widget_action_climate,
-                            broadcastIntent(context, ACTION_TOGGLE_CLIMATE, 4),
+                            broadcastIntent(context, ACTION_TOGGLE_CLIMATE, rcBase + 4, widgetId),
                         )
                     } else {
                         views.setViewVisibility(R.id.widget_action_climate, View.GONE)
@@ -431,14 +440,14 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                             views.setTextColor(R.id.widget_action_charge, palette.accentColor)
                             views.setOnClickPendingIntent(
                                 R.id.widget_action_charge,
-                                openAppPendingIntent(context, state.vin, requestCode = 5),
+                                openAppPendingIntent(context, state.vin, requestCode = rcBase + 5),
                             )
                         } else {
                             views.setTextViewText(R.id.widget_action_charge, "Start charge")
                             views.setTextColor(R.id.widget_action_charge, palette.textPrimary)
                             views.setOnClickPendingIntent(
                                 R.id.widget_action_charge,
-                                broadcastIntent(context, ACTION_START_CHARGING, 6),
+                                broadcastIntent(context, ACTION_START_CHARGING, rcBase + 6, widgetId),
                             )
                         }
                     } else {
@@ -453,7 +462,8 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_updated, statusText)
             }
 
-            widgetIds.forEach { id -> manager.updateAppWidget(id, views) }
+                manager.updateAppWidget(widgetId, views)
+            }
         }
 
         private suspend fun updateCompactWidgets(
@@ -461,97 +471,111 @@ class VehicleWidgetProvider : AppWidgetProvider() {
             manager: AppWidgetManager,
             widgetIds: IntArray,
         ) {
-            val state = widgetState(context) ?: return
-            val vehicle = state.vehicle
             val palette = resolvePalette(context)
-            val views = RemoteViews(context.packageName, R.layout.widget_vehicle_compact)
+            widgetIds.forEach { widgetId ->
+                val state = widgetState(context, widgetId) ?: return@forEach
+                val vehicle = state.vehicle
+                val views = RemoteViews(context.packageName, R.layout.widget_vehicle_compact)
+                val rcBase = widgetId * 20
 
-            views.setInt(R.id.widget_compact_root, "setBackgroundResource", palette.cardBgRes)
-            views.setInt(R.id.widget_compact_climate_btn, "setBackgroundResource", palette.actionBgRes)
-            views.setInt(R.id.widget_compact_refresh_btn, "setBackgroundResource", palette.actionBgRes)
-            views.setTextColor(R.id.widget_compact_name, palette.textPrimary)
-            views.setTextColor(R.id.widget_compact_energy, palette.accentColor)
-            views.setTextColor(R.id.widget_compact_range, palette.textSecondary)
-            views.setInt(R.id.widget_compact_refresh_btn, "setColorFilter", palette.textSecondary)
+                views.setInt(R.id.widget_compact_root, "setBackgroundResource", palette.cardBgRes)
+                views.setInt(R.id.widget_compact_climate_btn, "setBackgroundResource", palette.actionBgRes)
+                views.setInt(R.id.widget_compact_refresh_btn, "setBackgroundResource", palette.actionBgRes)
+                views.setTextColor(R.id.widget_compact_name, palette.textPrimary)
+                views.setTextColor(R.id.widget_compact_energy, palette.accentColor)
+                views.setTextColor(R.id.widget_compact_range, palette.textSecondary)
+                views.setInt(R.id.widget_compact_refresh_btn, "setColorFilter", palette.textSecondary)
+                views.setInt(R.id.widget_compact_next, "setColorFilter", palette.textSecondary)
 
-            views.setOnClickPendingIntent(
-                R.id.widget_compact_root,
-                openAppPendingIntent(context, state.vin, requestCode = 10),
-            )
-            views.setOnClickPendingIntent(
-                R.id.widget_compact_refresh_btn,
-                broadcastIntent(context, ACTION_REFRESH, 11),
-            )
+                views.setOnClickPendingIntent(
+                    R.id.widget_compact_root,
+                    openAppPendingIntent(context, state.vin, requestCode = rcBase + 10),
+                )
+                views.setOnClickPendingIntent(
+                    R.id.widget_compact_refresh_btn,
+                    broadcastIntent(context, ACTION_REFRESH, rcBase + 11, widgetId),
+                )
 
-            if (vehicle == null) {
-                views.setTextViewText(R.id.widget_compact_name, "Alara")
-                views.setViewVisibility(R.id.widget_compact_lock, View.GONE)
-                views.setTextViewText(R.id.widget_compact_energy, "—")
-                views.setTextViewText(R.id.widget_compact_range, "Open app")
-                views.setViewVisibility(R.id.widget_compact_climate_btn, View.GONE)
-            } else {
-                val title = state.accountLabel?.takeIf { it.isNotBlank() } ?: vehicle.name ?: vehicle.vin
-                views.setTextViewText(R.id.widget_compact_name, title)
-
-                val lockedRaw = vehicle.status?.overall?.get("locked")?.uppercase()
-                when (lockedRaw) {
-                    "YES" -> {
-                        views.setViewVisibility(R.id.widget_compact_lock, View.VISIBLE)
-                        views.setTextColor(R.id.widget_compact_lock, palette.lockedColor)
-                    }
-                    "NO" -> {
-                        views.setViewVisibility(R.id.widget_compact_lock, View.VISIBLE)
-                        views.setTextColor(R.id.widget_compact_lock, palette.unlockedColor)
-                    }
-                    else -> views.setViewVisibility(R.id.widget_compact_lock, View.GONE)
-                }
-
-                val engine = vehicle.fuelStatus?.primaryEngine ?: vehicle.fuelStatus?.secondaryEngine
-                val isElectric = engine?.engineType == "ELECTRIC" || vehicle.charging?.batterySocInPercent != null
-                val pct = if (isElectric) {
-                    engine?.stateOfChargeInPercent ?: vehicle.charging?.batterySocInPercent?.toDouble()
-                } else {
-                    engine?.fuelLevelInPercent
-                }
-                val isCharging = vehicle.charging?.state?.equals("CHARGING", ignoreCase = true) == true
-                val energyText = pct?.let {
-                    if (isCharging) "⚡ ${it.roundToInt()}%" else "${it.roundToInt()}%"
-                } ?: "—"
-                views.setTextViewText(R.id.widget_compact_energy, energyText)
-
-                val rangeKm = vehicle.fuelStatus?.totalRangeInKm
-                    ?: vehicle.charging?.batteryRangeInMeters?.let { it / 1000.0 }
-                val statusOrRange = WidgetPrefs.activeStatus(context)
-                    ?: rangeKm?.let { "${it.roundToInt()} km" }
-                    ?: "—"
-                views.setTextViewText(R.id.widget_compact_range, statusOrRange)
-
-                val ops = vehicle.operations.associateBy { it.name }
-                val supportsClimate = "startAirConditioning" in ops ||
-                    ops["startAuxiliaryHeating"]?.let { !it.requiresSpin } == true
-                val climateActive = vehicle.airConditioning?.state?.equals("ON", ignoreCase = true) == true ||
-                    vehicle.auxiliaryHeating?.state?.equals("ON", ignoreCase = true) == true
-                if (supportsClimate) {
-                    val tempStr = String.format(Locale.ROOT, "%.0f°", WidgetPrefs.loadClimateTemp(context))
-                    views.setViewVisibility(R.id.widget_compact_climate_btn, View.VISIBLE)
-                    views.setTextViewText(
-                        R.id.widget_compact_climate_btn,
-                        if (climateActive) "Stop AC" else "AC $tempStr",
-                    )
-                    views.setTextColor(
-                        R.id.widget_compact_climate_btn,
-                        if (climateActive) palette.accentColor else palette.textPrimary,
-                    )
+                if (state.vins.size > 1) {
+                    views.setViewVisibility(R.id.widget_compact_next, View.VISIBLE)
                     views.setOnClickPendingIntent(
-                        R.id.widget_compact_climate_btn,
-                        broadcastIntent(context, ACTION_TOGGLE_CLIMATE, 12),
+                        R.id.widget_compact_next,
+                        pageIntent(context, 1, rcBase + 13, widgetId),
                     )
                 } else {
-                    views.setViewVisibility(R.id.widget_compact_climate_btn, View.GONE)
+                    views.setViewVisibility(R.id.widget_compact_next, View.GONE)
                 }
-            }
 
-            widgetIds.forEach { id -> manager.updateAppWidget(id, views) }
+                if (vehicle == null) {
+                    views.setTextViewText(R.id.widget_compact_name, "Alara")
+                    views.setViewVisibility(R.id.widget_compact_lock, View.GONE)
+                    views.setTextViewText(R.id.widget_compact_energy, "—")
+                    views.setTextViewText(R.id.widget_compact_range, "Open app")
+                    views.setViewVisibility(R.id.widget_compact_climate_btn, View.GONE)
+                } else {
+                    val title = state.accountLabel?.takeIf { it.isNotBlank() } ?: vehicle.name ?: vehicle.vin
+                    views.setTextViewText(R.id.widget_compact_name, title)
+
+                    val lockedRaw = vehicle.status?.overall?.get("locked")?.uppercase()
+                    when (lockedRaw) {
+                        "YES" -> {
+                            views.setViewVisibility(R.id.widget_compact_lock, View.VISIBLE)
+                            views.setTextColor(R.id.widget_compact_lock, palette.lockedColor)
+                        }
+                        "NO" -> {
+                            views.setViewVisibility(R.id.widget_compact_lock, View.VISIBLE)
+                            views.setTextColor(R.id.widget_compact_lock, palette.unlockedColor)
+                        }
+                        else -> views.setViewVisibility(R.id.widget_compact_lock, View.GONE)
+                    }
+
+                    val engine = vehicle.fuelStatus?.primaryEngine ?: vehicle.fuelStatus?.secondaryEngine
+                    val isElectric = engine?.engineType == "ELECTRIC" || vehicle.charging?.batterySocInPercent != null
+                    val pct = if (isElectric) {
+                        engine?.stateOfChargeInPercent ?: vehicle.charging?.batterySocInPercent?.toDouble()
+                    } else {
+                        engine?.fuelLevelInPercent
+                    }
+                    val isCharging = vehicle.charging?.state?.equals("CHARGING", ignoreCase = true) == true
+                    views.setTextViewText(
+                        R.id.widget_compact_energy,
+                        pct?.let { "${it.roundToInt()}%" } ?: "—",
+                    )
+
+                    val rangeKm = vehicle.fuelStatus?.totalRangeInKm
+                        ?: vehicle.charging?.batteryRangeInMeters?.let { it / 1000.0 }
+                    val rangeText = rangeKm?.let { "${it.roundToInt()} km" } ?: "—"
+                    val statusOrRange = WidgetPrefs.activeStatus(context)
+                        ?: if (isCharging) "Charging · $rangeText" else rangeText
+                    views.setTextViewText(R.id.widget_compact_range, statusOrRange)
+
+                    val ops = vehicle.operations.associateBy { it.name }
+                    val supportsClimate = "startAirConditioning" in ops ||
+                        ops["startAuxiliaryHeating"]?.let { !it.requiresSpin } == true
+                    val climateActive = vehicle.airConditioning?.state?.equals("ON", ignoreCase = true) == true ||
+                        vehicle.auxiliaryHeating?.state?.equals("ON", ignoreCase = true) == true
+                    if (supportsClimate) {
+                        val tempStr = String.format(Locale.ROOT, "%.0f°", WidgetPrefs.loadClimateTemp(context))
+                        views.setViewVisibility(R.id.widget_compact_climate_btn, View.VISIBLE)
+                        views.setTextViewText(
+                            R.id.widget_compact_climate_btn,
+                            if (climateActive) "Stop AC" else "AC $tempStr",
+                        )
+                        views.setTextColor(
+                            R.id.widget_compact_climate_btn,
+                            if (climateActive) palette.accentColor else palette.textPrimary,
+                        )
+                        views.setOnClickPendingIntent(
+                            R.id.widget_compact_climate_btn,
+                            broadcastIntent(context, ACTION_TOGGLE_CLIMATE, rcBase + 12, widgetId),
+                        )
+                    } else {
+                        views.setViewVisibility(R.id.widget_compact_climate_btn, View.GONE)
+                    }
+                }
+
+                manager.updateAppWidget(widgetId, views)
+            }
         }
 
         private fun openAppPendingIntent(context: Context, vin: String?, requestCode: Int): PendingIntent {
@@ -567,9 +591,15 @@ class VehicleWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun broadcastIntent(context: Context, action: String, requestCode: Int): PendingIntent {
+        private fun broadcastIntent(
+            context: Context,
+            action: String,
+            requestCode: Int,
+            widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
+        ): PendingIntent {
             val intent = Intent(context, VehicleWidgetProvider::class.java).apply {
                 this.action = action
+                putExtra(EXTRA_WIDGET_ID, widgetId)
             }
             return PendingIntent.getBroadcast(
                 context,
@@ -579,10 +609,16 @@ class VehicleWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun pageIntent(context: Context, step: Int, requestCode: Int): PendingIntent {
+        private fun pageIntent(
+            context: Context,
+            step: Int,
+            requestCode: Int,
+            widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
+        ): PendingIntent {
             val intent = Intent(context, VehicleWidgetProvider::class.java).apply {
                 action = ACTION_PAGE
                 putExtra(EXTRA_STEP, step)
+                putExtra(EXTRA_WIDGET_ID, widgetId)
             }
             return PendingIntent.getBroadcast(
                 context,
@@ -592,13 +628,17 @@ class VehicleWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private suspend fun widgetState(context: Context): WidgetState? {
+        private suspend fun widgetState(
+            context: Context,
+            widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
+        ): WidgetState? {
             val app = context.applicationContext as? AlaraApplication ?: return null
             val repo = app.container.vehicleRepository
             val accounts = repo.accounts.first()
             val cache = repo.vehicleCache.first()
             val vins = accounts.flatMap { account -> account.vehicleVins.map(VinValidator::normalize) }.distinct()
-            val vin = repo.widgetVehicleVin.first()?.takeIf { it in vins }
+            val vin = WidgetPrefs.loadVinForWidget(context, widgetId)?.takeIf { it in vins }
+                ?: repo.widgetVehicleVin.first()?.takeIf { it in vins }
                 ?: repo.lastVehicleVin.first()?.takeIf { it in vins }
                 ?: vins.firstOrNull()
             val account = accounts.find { account ->
