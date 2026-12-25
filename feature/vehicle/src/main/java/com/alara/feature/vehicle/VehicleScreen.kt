@@ -437,7 +437,6 @@ fun VehicleScreen(
                     val fuelCapacity = resolveCapacity(modelHint, state.spec.tankCapacityLitres, v.burnsFuel, trim = state.spec.trim, engine = state.spec.engine)
                     val evCapacity = resolveCapacity(modelHint, state.spec.tankCapacityLitres, burnsFuel = false, trim = state.spec.trim, engine = state.spec.engine)
                     v.status?.let { item { StatusSection(it) } }
-                    v.odometer?.let { item { OdometerSection(it) } }
                     v.fuelStatus?.let {
                         item { FuelSection(it, fuelCapacity, state.spec.energyPricePerUnit) }
                     }
@@ -522,6 +521,7 @@ fun VehicleScreen(
                             else -> true
                         }
                     }
+                    v.odometer?.let { item { OdometerSection(it) } }
                     if (commands.isNotEmpty()) {
                         item {
                             OperationsSection(

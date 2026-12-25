@@ -90,7 +90,10 @@ fun StatStrip(
                 }
                 val hPad = if (stats.size >= 3) 10.dp else 16.dp
                 val valueStyle = if (stats.size >= 3) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall
-                Column(Modifier.weight(1f).padding(horizontal = hPad)) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(horizontal = hPad),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             stat.value,
