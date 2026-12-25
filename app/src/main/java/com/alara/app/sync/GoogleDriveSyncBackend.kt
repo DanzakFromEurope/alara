@@ -29,13 +29,32 @@ class GoogleDriveSyncBackend(
 
     override val providerType: SyncProviderType = SyncProviderType.GOOGLE_DRIVE
     override val displayName: String = FILE_NAME
-    override val locationDetail: String = "Google Drive · $FOLDER_NAME/$FILE_NAME"
+    override val locationDetail: String
+        get() = if (prefs.getBoolean(KEY_IS_SHARED, false)) {
+            "Google Drive · Shared file"
+        } else {
+            "Google Drive · $FOLDER_NAME/$FILE_NAME"
+        }
     override val isLocalOnly: Boolean = false
 
     val isConfigured: Boolean get() = BuildConfig.GOOGLE_DRIVE_CLIENT_ID.isNotBlank()
 
     fun isSignedIn(): Boolean = !prefs.getString(KEY_REFRESH_TOKEN, null).isNullOrBlank() ||
         !prefs.getString(KEY_ACCESS_TOKEN, null).isNullOrBlank()
+
+    /** Points this Google Drive backend at a shared `alara-sync.json` via its Drive share URL or file ID. */
+    fun setSharedFileFromLink(linkOrId: String): String {
+        val trimmed = linkOrId.trim()
+        val fileId = Regex("/d/([a-zA-Z0-9_-]{10,})").find(trimmed)?.groupValues?.get(1)
+            ?: Regex("[?&]id=([a-zA-Z0-9_-]{10,})").find(trimmed)?.groupValues?.get(1)
+            ?: trimmed.takeIf { Regex("^[a-zA-Z0-9_-]{15,}$").matches(it) }
+            ?: error("Could not find a Google Drive file ID in that link")
+        prefs.edit()
+            .putString(KEY_FILE_ID, fileId)
+            .putBoolean(KEY_IS_SHARED, true)
+            .apply()
+        return fileId
+    }
 
     /** Launches the system browser for Google OAuth 2.0 PKCE authorization. */
     fun startAuth(activityContext: Context): Result<Unit> = runCatching {
@@ -329,6 +348,7 @@ class GoogleDriveSyncBackend(
         const val KEY_REFRESH_TOKEN = "refresh_token"
         const val KEY_EXPIRES_AT = "expires_at_ms"
         const val KEY_FILE_ID = "file_id"
+        const val KEY_IS_SHARED = "is_shared"
         const val KEY_FOLDER_ID = "folder_id"
         const val KEY_PENDING_VERIFIER = "pending_verifier"
         const val KEY_PENDING_STATE = "pending_state"

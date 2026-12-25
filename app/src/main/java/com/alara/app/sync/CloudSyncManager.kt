@@ -149,6 +149,16 @@ class CloudSyncManager(
     fun startGoogleDriveSignIn(activityContext: Context): Result<Unit> =
         googleDriveBackend.startAuth(activityContext)
 
+    suspend fun connectSharedGoogleDriveFile(linkOrId: String): SyncResult {
+        val res = runCatching { googleDriveBackend.setSharedFileFromLink(linkOrId) }
+        if (res.isFailure) {
+            return SyncResult(false, res.exceptionOrNull()?.message ?: "Invalid Google Drive link")
+        }
+        prefs.edit().remove(KEY_LAST_ERROR).apply()
+        _status.value = loadStatus()
+        return syncNow()
+    }
+
     suspend fun completeGoogleDriveAuth(redirectUri: Uri): SyncResult {
         val authRes = googleDriveBackend.handleAuthRedirect(redirectUri)
         if (authRes.isFailure) {

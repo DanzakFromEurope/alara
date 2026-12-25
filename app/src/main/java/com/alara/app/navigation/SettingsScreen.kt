@@ -870,6 +870,7 @@ private fun CloudSyncCard(
     var showFilePassDialog by remember { mutableStateOf(false) }
     var showUnlockFileDialog by remember { mutableStateOf(false) }
     var showWebDavDialog by remember { mutableStateOf(false) }
+    var showSharedDriveDialog by remember { mutableStateOf(false) }
 
     val createLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
@@ -1151,8 +1152,31 @@ private fun CloudSyncCard(
                         }
                     }
                 }
+                if (status.providerType == com.alara.app.sync.SyncProviderType.GOOGLE_DRIVE) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { showSharedDriveDialog = true },
+                        enabled = !status.isSyncing,
+                    ) {
+                        Text("Use shared Drive link")
+                    }
+                }
             }
         }
+    }
+
+    if (showSharedDriveDialog) {
+        SharedDriveLinkSheet(
+            onDismiss = { showSharedDriveDialog = false },
+            onConnect = { link ->
+                showSharedDriveDialog = false
+                scope.launch {
+                    val res = manager.connectSharedGoogleDriveFile(link)
+                    onSnackbar(res.message)
+                    if (res.needsFilePassphrase) showUnlockFileDialog = true
+                    else if (res.needsPassphraseToImportKeys) showImportPassDialog = true
+                }
+            },
+        )
     }
 
     if (showWebDavDialog) {
@@ -1246,6 +1270,67 @@ private fun CloudSyncCard(
                 }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SharedDriveLinkSheet(
+    onDismiss: () -> Unit,
+    onConnect: (String) -> Unit,
+) {
+    var link by remember { mutableStateOf("") }
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = scheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Use shared Google Drive file",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Hairline()
+            Text(
+                "Paste the Google Drive share link (or file ID) of a family member's alara-sync.json file shared with your Google account.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            com.alara.core.ui.components.AppOutlinedTextField(
+                value = link,
+                onValueChange = { link = it },
+                label = { Text("Google Drive link or file ID") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = { onConnect(link) },
+                    enabled = link.trim().length >= 15,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Connect & sync")
+                }
+            }
+        }
     }
 }
 
