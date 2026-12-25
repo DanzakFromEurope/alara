@@ -351,12 +351,6 @@ fun MetricsScreen(
                         )
                     }
                 }
-                item(key = "trips-$vin") {
-                    TripJournalCard(
-                        history = history,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                }
                 item {
                     Footnote(
                         "Snapshot taken ${cached?.state?.fetchedAtEpochMs?.let { formatEpochMs(it, "d MMM HH:mm") } ?: "—"}",
