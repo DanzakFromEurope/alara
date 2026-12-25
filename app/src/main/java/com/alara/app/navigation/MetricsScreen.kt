@@ -117,11 +117,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.alara.app.data.ElectricityTariffStore
+import com.alara.app.data.EvImpactPrefs
+import com.alara.app.data.EvImpactSettings
 import com.alara.app.data.ExchangeRateService
 import com.alara.app.data.SessionCostEntry
 import com.alara.app.data.SessionCostStore
 import com.alara.core.model.AppCurrency
+import com.alara.core.model.ComparisonFuel
 import com.alara.core.model.DistanceUnit
+import com.alara.core.model.EvImpactCalculator
 import com.alara.core.model.VehicleCapacity
 import com.alara.core.ui.components.MicroLabel
 import com.alara.core.ui.theme.LocalAppCurrency
@@ -170,6 +174,19 @@ fun MetricsScreen(
     val spec by remember(vin) {
         if (vin != null) repository.specFor(vin) else kotlinx.coroutines.flow.flowOf(VehicleSpec())
     }.collectAsState(initial = VehicleSpec())
+    val allSpecs by remember(allVins) {
+        if (allVins.isEmpty()) {
+            kotlinx.coroutines.flow.flowOf(emptyMap<String, VehicleSpec>())
+        } else {
+            kotlinx.coroutines.flow.combine(allVins.map { v -> repository.specFor(v) }) { specs ->
+                allVins.mapIndexed { i, v -> v to specs[i] }.toMap()
+            }
+        }
+    }.collectAsState(initial = emptyMap())
+    val onSelectVin: (String) -> Unit = { targetVin ->
+        showFleet = false
+        scope.launch { repository.setLastVehicleVin(targetVin) }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets.statusBars,
@@ -225,6 +242,8 @@ fun MetricsScreen(
                     accounts = accounts,
                     allCache = allCache,
                     allHistory = allHistory,
+                    allSpecs = allSpecs,
+                    onSelectVin = onSelectVin,
                     state = listState,
                 )
                 return@PullToRefreshBox
@@ -1732,54 +1751,537 @@ private fun TripJournalCard(
     }
 }
 
+/** Fuel type tag shown next to each car in the fleet cost comparison. */
+private enum class FleetFuelType(val label: String) {
+    EV("EV"),
+    PHEV("PHEV"),
+    Petrol("Petrol"),
+    Diesel("Diesel"),
+}
+
 /** Multi-car fleet comparison across all vehicles in the garage. */
 @Composable
 private fun FleetMetricsList(
     accounts: List<Account>,
     allCache: Map<String, CachedVehicle>,
     allHistory: Map<String, List<VehicleSnapshot>>,
+    allSpecs: Map<String, VehicleSpec>,
+    onSelectVin: (String) -> Unit,
     state: LazyListState,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val rows = remember(accounts, allCache, allHistory) {
+    val context = LocalContext.current
+    val distUnit = LocalDistanceUnit.current
+    val homeCurrency = LocalAppCurrency.current
+
+    // Service logs are loaded from disk (suspend) — fetch once for the fleet service-spend total.
+    var serviceEntries by remember { mutableStateOf<List<ServiceEntry>>(emptyList()) }
+    LaunchedEffect(Unit) { serviceEntries = ServiceLogStore.loadAll(context) }
+
+    val tariffConfig = remember { ElectricityTariffStore.load(context) }
+    val evSettings = remember { EvImpactPrefs.load(context) }
+
+    val rows = remember(
+        accounts, allCache, allHistory, allSpecs,
+        serviceEntries, tariffConfig, evSettings, homeCurrency, distUnit,
+    ) {
         val now = System.currentTimeMillis()
         val cutoff7 = now - 7L * 24 * 60 * 60 * 1000
         val cutoff30 = now - 30L * 24 * 60 * 60 * 1000
+        val fleetVins = accounts.flatMap { it.vehicleVins }.toSet()
+        val serviceSpendByVin = serviceEntries
+            .filter { it.vin in fleetVins && it.cost != null }
+            .groupBy { it.vin }
+            .mapValues { (_, entries) -> entries.sumOf { it.cost ?: 0.0 } }
+
+        // Grid CO₂ intensity for the fleet CO₂-saved total — same resolution order as EvImpactCard.
+        val gridCo2 = when (evSettings.gridMode) {
+            EvImpactSettings.MODE_SOLAR -> 0.0
+            EvImpactSettings.MODE_EU -> 250.0
+            EvImpactSettings.MODE_CUSTOM -> evSettings.customGridCo2GPerKwh
+            else -> 250.0 // EU average fallback; live fetch is per-car in EvImpactCard
+        }
+        val comparisonFuel = if (evSettings.compareDiesel) ComparisonFuel.Diesel else ComparisonFuel.Petrol
+        val fuelPrice = when (comparisonFuel) {
+            ComparisonFuel.Petrol -> evSettings.petrolPriceOverride
+                ?: EvImpactCalculator.defaultFuelPricePerLiter(homeCurrency, ComparisonFuel.Petrol)
+            ComparisonFuel.Diesel -> evSettings.dieselPriceOverride
+                ?: EvImpactCalculator.defaultFuelPricePerLiter(homeCurrency, ComparisonFuel.Diesel)
+        }
+
         accounts.flatMap { acc ->
             acc.vehicleVins.map { vin ->
-                val state = allCache[vin]?.state
+                val vehicleState = allCache[vin]?.state
                 val hist = allHistory[vin].orEmpty()
-                val name = acc.label.ifBlank { state?.name ?: vin }
+                val spec = allSpecs[vin] ?: VehicleSpec()
+                val name = acc.label.ifBlank { vehicleState?.name ?: vin }
                 val km7 = hist.distanceSince(cutoff7)
                 val km30 = hist.distanceSince(cutoff30)
-                val rangeKm = state?.fuelStatus?.totalRangeInKm
-                    ?: state?.charging?.batteryRangeInMeters?.let { it / 1000.0 }
-                val engine = state?.fuelStatus?.primaryEngine ?: state?.fuelStatus?.secondaryEngine
-                val pct = engine?.let { if (it.engineType == "ELECTRIC") it.stateOfChargeInPercent else it.fuelLevelInPercent }
-                    ?: state?.charging?.batterySocInPercent?.toDouble()
-                FleetCarSummary(vin, name, km7, km30, rangeKm, pct)
+                val rangeKm = vehicleState?.fuelStatus?.totalRangeInKm
+                    ?: vehicleState?.charging?.batteryRangeInMeters?.let { it / 1000.0 }
+                val engine = vehicleState?.fuelStatus?.primaryEngine
+                    ?: vehicleState?.fuelStatus?.secondaryEngine
+                val pct = engine?.let {
+                    if (it.engineType == "ELECTRIC") it.stateOfChargeInPercent else it.fuelLevelInPercent
+                } ?: vehicleState?.charging?.batterySocInPercent?.toDouble()
+
+                // Lock status from the overall status map ("LOCKED" / "UNLOCKED").
+                val lockedRaw = vehicleState?.status?.overall?.get("locked")
+                val isLocked = when {
+                    lockedRaw == null -> null
+                    lockedRaw.equals("LOCKED", ignoreCase = true) -> true
+                    lockedRaw.equals("UNLOCKED", ignoreCase = true) -> false
+                    else -> lockedRaw.equals("true", ignoreCase = true)
+                }
+                val isCharging = vehicleState?.charging?.state
+                    ?.equals("CHARGING", ignoreCase = true) == true
+                val chargingSoc = vehicleState?.charging?.batterySocInPercent
+
+                // Fuel type tag for the comparison card.
+                val burnsFuel = vehicleState?.burnsFuel ?: false
+                val fuelStatus = vehicleState?.fuelStatus
+                val isPhev = fuelStatus?.carType?.contains("HYBRID", ignoreCase = true) == true ||
+                    (fuelStatus?.primaryEngine?.engineType == "ELECTRIC" &&
+                        fuelStatus.secondaryEngine?.engineType?.let { it != "ELECTRIC" } == true) ||
+                    (fuelStatus?.secondaryEngine?.engineType == "ELECTRIC" &&
+                        fuelStatus.primaryEngine?.engineType?.let { it != "ELECTRIC" } == true)
+                val modelHint = listOfNotNull(spec.engine, spec.trim, vehicleState?.name)
+                    .joinToString(" ")
+                val isDiesel = modelHint.contains("tdi", ignoreCase = true)
+                val fuelType = when {
+                    isPhev -> FleetFuelType.PHEV
+                    !burnsFuel -> FleetFuelType.EV
+                    isDiesel -> FleetFuelType.Diesel
+                    else -> FleetFuelType.Petrol
+                }
+
+                // Capacity + consumption for cost / 100 km.
+                val capacity = resolveCapacity(
+                    modelHint.ifBlank { name },
+                    spec.tankCapacityLitres,
+                    burnsFuel,
+                    trim = spec.trim,
+                    engine = spec.engine,
+                )
+                val consumption = capacity?.let { hist.estimatedConsumptionPer100Km(it) }
+                val sessionCosts = SessionCostStore.loadForVin(context, vin)
+                val events = hist.refuelEvents(maxEvents = 50)
+
+                // Regional default fuel price for ICE cars without a manual price.
+                val regionalFuelPrice = EvImpactCalculator.defaultFuelPricePerLiter(
+                    homeCurrency,
+                    if (isDiesel) ComparisonFuel.Diesel else ComparisonFuel.Petrol,
+                )
+
+                // 30-day spend: sum of per-session costs (manual entry or tariff/default price).
+                val recent30Events = events.filter { it.ts >= cutoff30 }
+                var spend30d = 0.0
+                var anyPriced = false
+                for (ev in recent30Events) {
+                    val entry = SessionCostStore.findForEvent(
+                        sessionCosts, ev.sessionKey, ev.startTs, ev.ts, ev.isElectric,
+                    )
+                    val units = entry?.actualUnits
+                        ?: capacity?.value?.let { it * (ev.deltaPercent / 100.0) }
+                        ?: continue
+                    val homeCost = when {
+                        entry != null -> units * entry.pricePerUnit * entry.rateToHome
+                        ev.isElectric -> {
+                            val price = tariffConfig.effectivePriceForSession(ev.startTs, ev.ts)
+                                ?: spec.energyPricePerUnit
+                            if (price != null) units * price else null
+                        }
+                        else -> {
+                            val price = spec.energyPricePerUnit ?: regionalFuelPrice
+                            units * price
+                        }
+                    } ?: continue
+                    spend30d += homeCost
+                    anyPriced = true
+                }
+
+                // Effective unit price for cost / 100 km: weighted average of 30d session
+                // costs when available, otherwise the spec/default price.
+                var totalUnits30 = 0.0
+                for (ev in recent30Events) {
+                    val entry = SessionCostStore.findForEvent(
+                        sessionCosts, ev.sessionKey, ev.startTs, ev.ts, ev.isElectric,
+                    )
+                    val units = entry?.actualUnits
+                        ?: capacity?.value?.let { it * (ev.deltaPercent / 100.0) }
+                        ?: continue
+                    totalUnits30 += units
+                }
+                val effectiveUnitPrice: Double? = when {
+                    anyPriced && totalUnits30 > 0.0 -> spend30d / totalUnits30
+                    else -> spec.energyPricePerUnit
+                        ?: if (!burnsFuel) {
+                            tariffConfig.effectivePriceForSession(now, now)
+                                ?: defaultElectricityPricePerKwh(homeCurrency)
+                        } else {
+                            regionalFuelPrice
+                        }
+                }
+                val costPer100Km = if (consumption != null && effectiveUnitPrice != null && effectiveUnitPrice > 0.0) {
+                    consumption * effectiveUnitPrice
+                } else {
+                    null
+                }
+
+                // CO₂ saved for EVs/PHEVs from recorded charging sessions.
+                val co2SavedKg = if (fuelType == FleetFuelType.EV || fuelType == FleetFuelType.PHEV) {
+                    val usableKwh = capacity?.takeIf { it.unit == CapacityUnit.KWh }?.value
+                        ?: if (fuelType == FleetFuelType.PHEV) 10.4 else 32.3
+                    val electricEvents = events.filter { it.isElectric }
+                    val inputs = electricEvents.mapNotNull { ev ->
+                        val entry = SessionCostStore.findForEvent(
+                            sessionCosts, ev.sessionKey, ev.startTs, ev.ts, true,
+                        )
+                        val kwh = entry?.actualUnits
+                            ?: ev.integratedKwh
+                            ?: (ev.deltaPercent / 100.0) * usableKwh
+                        if (kwh <= 0.0) return@mapNotNull null
+                        val costHome = if (entry != null) {
+                            kwh * entry.pricePerUnit * entry.rateToHome
+                        } else {
+                            kwh * (spec.energyPricePerUnit ?: 0.0)
+                        }
+                        EvImpactCalculator.SessionInput(
+                            kwh = kwh,
+                            costInHomeCurrency = costHome,
+                            gridCo2GPerKwh = gridCo2,
+                        )
+                    }
+                    if (inputs.isNotEmpty()) {
+                        val firstTs = hist.firstOrNull()?.ts ?: now
+                        val trackedKm = hist.distanceSince(firstTs)
+                        EvImpactCalculator.compute(
+                            sessions = inputs,
+                            trackedKm = trackedKm,
+                            petrolPricePerLiter = fuelPrice,
+                            fallbackGridCo2GPerKwh = gridCo2,
+                            odometerKm = vehicleState?.odometer?.mileageInKm?.toInt(),
+                            grossBatteryKwh = capacity?.grossValue,
+                            fuel = comparisonFuel,
+                        ).co2SavedKg.coerceAtLeast(0.0)
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                }
+
+                FleetCarSummary(
+                    vin = vin,
+                    name = name,
+                    km7 = km7,
+                    km30 = km30,
+                    rangeKm = rangeKm,
+                    energyPercent = pct,
+                    isLocked = isLocked,
+                    isCharging = isCharging,
+                    chargingSoc = chargingSoc,
+                    fuelType = fuelType,
+                    costPer100Km = costPer100Km,
+                    spend30dHome = if (anyPriced) spend30d else null,
+                    serviceSpendHome = serviceSpendByVin[vin],
+                    co2SavedKg = co2SavedKg,
+                )
             }
         }
     }
+
     val total7 = rows.sumOf { it.km7 }
     val total30 = rows.sumOf { it.km30 }
+    val total30Spend = rows.sumOf { it.spend30dHome ?: 0.0 }
+    val anySpendPriced = rows.any { it.spend30dHome != null }
+    val totalServiceSpend = rows.sumOf { it.serviceSpendHome ?: 0.0 }
+    val anyServicePriced = rows.any { it.serviceSpendHome != null }
+    val totalCo2Saved = rows.sumOf { it.co2SavedKg }
     val maxCar30 = (rows.maxOfOrNull { it.km30 } ?: 0.0).coerceAtLeast(1.0)
+
+    // Fleet health: lock status across all known cars.
+    val knownLockRows = rows.filter { it.isLocked != null }
+    val lockedCount = knownLockRows.count { it.isLocked == true }
+    val unlockedRows = knownLockRows.filter { it.isLocked == false }
+    val allLocked = knownLockRows.isNotEmpty() && unlockedRows.isEmpty()
+    val chargingRows = rows.filter { it.isCharging }
+
+    // Cost / 100 km comparison: only cars with a computable cost, sorted cheapest first.
+    val costRows = rows
+        .filter { it.costPer100Km != null && it.costPer100Km > 0.0 }
+        .sortedBy { it.costPer100Km }
+    val maxCostPer100 = (costRows.maxOfOrNull { it.costPer100Km ?: 0.0 } ?: 0.0).coerceAtLeast(0.01)
 
     LazyColumn(
         state = state,
         contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // --- Fleet Health & Security Strip ---
+        item(key = "fleet-health") {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+            ) {
+                Column(
+                    Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(AppIcons.Shield, null, Modifier.size(16.dp), tint = scheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        MicroLabel("Fleet health & security")
+                    }
+                    Hairline()
+                    // Lock status line.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (allLocked) {
+                            Icon(
+                                AppIcons.Lock, null,
+                                Modifier.size(18.dp),
+                                tint = scheme.primary,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "All $lockedCount cars locked",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.primary,
+                            )
+                        } else if (unlockedRows.isNotEmpty()) {
+                            Icon(
+                                AppIcons.LockOpen, null,
+                                Modifier.size(18.dp),
+                                tint = scheme.error,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "${unlockedRows.size} unlocked · ${unlockedRows.joinToString(", ") { it.name }}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = scheme.error,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            Icon(
+                                AppIcons.Lock, null,
+                                Modifier.size(18.dp),
+                                tint = scheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Lock status unknown",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    // Charging line — one chip per actively charging car.
+                    chargingRows.forEach { car ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                AppIcons.BatteryChargingFull, null,
+                                Modifier.size(18.dp),
+                                tint = scheme.primary,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Charging · ${car.name}" +
+                                    (car.chargingSoc?.let { " ($it%)" } ?: ""),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = scheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- Fleet-Wide Totals Card ---
+        item(key = "fleet-totals") {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+            ) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(AppIcons.BarChart, null, Modifier.size(16.dp), tint = scheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        MicroLabel("Fleet totals")
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Hairline()
+                    Spacer(Modifier.height(12.dp))
+                    val totalsStats = buildList {
+                        add(Stat("30d distance", distUnit.formatDistance(total30), null))
+                        if (anySpendPriced) {
+                            add(Stat("30d energy/fuel", homeCurrency.format(total30Spend, 0), null))
+                        }
+                        if (anyServicePriced) {
+                            add(Stat("Service spend", homeCurrency.format(totalServiceSpend, 0), null))
+                        }
+                        if (totalCo2Saved > 0.0) {
+                            val co2Text = if (totalCo2Saved >= 1000.0) {
+                                String.format(Locale.ROOT, "%.2f t", totalCo2Saved / 1000.0)
+                            } else {
+                                "${totalCo2Saved.roundToInt()} kg"
+                            }
+                            add(Stat("CO₂ saved", co2Text, null))
+                        }
+                        add(Stat("Cars", "${rows.size}", null))
+                    }
+                    // 2×2 grid (or fewer) of totals.
+                    totalsStats.chunked(2).forEachIndexed { rowIdx, chunk ->
+                        if (rowIdx > 0) Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            chunk.forEach { stat ->
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        stat.value,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    stat.unit?.let {
+                                        Text(
+                                            it,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = scheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    MicroLabel(stat.label)
+                                }
+                            }
+                            // Fill empty slot when odd number of stats.
+                            if (chunk.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- Side-by-Side Cost / 100 km Comparison Card ---
+        if (costRows.size > 1) {
+            item(key = "fleet-cost-comparison") {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+                ) {
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(AppIcons.LocalGasStation, null, Modifier.size(16.dp), tint = scheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            MicroLabel("Cost per ${distUnit.perHundredLabel}")
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Hairline()
+                        Spacer(Modifier.height(14.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            costRows.forEachIndexed { idx, car ->
+                                val isCheapest = idx == 0
+                                val barColor = if (isCheapest) {
+                                    scheme.primary
+                                } else {
+                                    scheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                }
+                                val fraction = ((car.costPer100Km ?: 0.0) / maxCostPer100)
+                                    .toFloat()
+                                    .coerceIn(0.06f, 1f)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.medium)
+                                        .clickable { onSelectVin(car.vin) }
+                                        .padding(vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        ) {
+                                            Text(
+                                                car.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = if (isCheapest) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                car.fuelType.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = scheme.onSurfaceVariant,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(scheme.surfaceContainerHighest)
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                        Text(
+                                            "${homeCurrency.format(distUnit.convertPer100(car.costPer100Km ?: 0.0), 0)}/${distUnit.perHundredLabel}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isCheapest) scheme.primary else scheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(8.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(scheme.surfaceContainerHighest),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(fraction)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(barColor),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        CardNote("Tap a car to open its full metrics.")
+                    }
+                }
+            }
+        }
+
+        // --- Fleet summary strip (7d / 30d distance) ---
         item(key = "fleet-summary") {
             StatStrip(
                 stats = listOf(
-                    Stat("Fleet 7d", "${total7.roundToInt()}", "km"),
-                    Stat("Fleet 30d", "${total30.roundToInt()}", "km"),
+                    Stat("Fleet 7d", distUnit.formatDistance(total7), null),
+                    Stat("Fleet 30d", distUnit.formatDistance(total30), null),
                     Stat("Cars", "${rows.size}", null),
                 ),
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
+
+        // --- Per-car breakdown (clickable rows) ---
         item(key = "fleet-breakdown") {
             Card(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -1824,7 +2326,14 @@ private fun FleetMetricsList(
                     }
                     rows.forEachIndexed { idx, car ->
                         val carColor = palette[idx % palette.size]
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable { onSelectVin(car.vin) }
+                                .padding(vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1841,11 +2350,29 @@ private fun FleetMetricsList(
                                             .clip(CircleShape)
                                             .background(carColor),
                                     )
-                                    Text(car.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        car.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    // Lock / charging status dot.
+                                    when {
+                                        car.isCharging -> Icon(
+                                            AppIcons.BatteryChargingFull, null,
+                                            Modifier.size(14.dp),
+                                            tint = scheme.primary,
+                                        )
+                                        car.isLocked == false -> Icon(
+                                            AppIcons.LockOpen, null,
+                                            Modifier.size(14.dp),
+                                            tint = scheme.error,
+                                        )
+                                    }
                                 }
-                                val distUnit = LocalDistanceUnit.current
                                 val meta = buildList {
                                     add("${distUnit.formatDistance(car.km30)} (30d)")
+                                    car.spend30dHome?.let { add(homeCurrency.format(it, 0)) }
                                     car.rangeKm?.let { add("${distUnit.formatDistance(it)} range") }
                                     car.energyPercent?.let { add("${it.roundToInt()}%") }
                                 }.joinToString(" · ")
@@ -1883,6 +2410,14 @@ private data class FleetCarSummary(
     val km30: Double,
     val rangeKm: Double?,
     val energyPercent: Double?,
+    val isLocked: Boolean?,
+    val isCharging: Boolean,
+    val chargingSoc: Int?,
+    val fuelType: FleetFuelType,
+    val costPer100Km: Double?,
+    val spend30dHome: Double?,
+    val serviceSpendHome: Double?,
+    val co2SavedKg: Double,
 )
 
 /** Fuel burned, fuel type and actual spend feeding [IceImpactCard] for pure ICE cars. */
@@ -1891,6 +2426,23 @@ private data class IceFuelStats(
     val isDiesel: Boolean,
     val fuelSpendHome: Double?,
 )
+
+/** Fallback household electricity price per kWh when no dual-tariff rate is configured. */
+private fun defaultElectricityPricePerKwh(currency: AppCurrency): Double = when (currency) {
+    AppCurrency.EUR -> 0.28
+    AppCurrency.CZK -> 6.5
+    AppCurrency.GBP -> 0.26
+    AppCurrency.USD -> 0.17
+    AppCurrency.PLN -> 1.10
+    AppCurrency.CHF -> 0.30
+    AppCurrency.AUD -> 0.30
+    AppCurrency.NZD -> 0.32
+    AppCurrency.ZAR -> 3.00
+    AppCurrency.SEK -> 2.20
+    AppCurrency.NOK -> 2.00
+    AppCurrency.DKK -> 2.60
+    AppCurrency.HUF -> 90.0
+}
 
 /** State words read better in sentence case: NOT_CHARGING -> "Not charging". */
 private fun sentenceCase(raw: String): String {
