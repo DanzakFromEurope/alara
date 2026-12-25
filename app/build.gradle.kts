@@ -1,6 +1,19 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val googleDriveClientId: String = localProps.getProperty("GOOGLE_DRIVE_CLIENT_ID", "").trim()
+val googleOAuthScheme: String = if (googleDriveClientId.endsWith(".apps.googleusercontent.com")) {
+    "com.googleusercontent.apps." + googleDriveClientId.removeSuffix(".apps.googleusercontent.com")
+} else {
+    "com.alara.app.gdrive"
 }
 
 val gitShortSha: String = providers.exec {
@@ -18,6 +31,9 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 9
         versionName = "0.6.0 ($gitShortSha)"
+        buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"$googleDriveClientId\"")
+        buildConfigField("String", "GOOGLE_OAUTH_SCHEME", "\"$googleOAuthScheme\"")
+        manifestPlaceholders["googleOAuthScheme"] = googleOAuthScheme
     }
 
     buildTypes {

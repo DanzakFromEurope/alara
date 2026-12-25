@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import com.alara.app.navigation.AlaraApp
 import com.alara.app.widget.VehicleWidgetProvider
 import com.alara.core.model.AppCurrency
@@ -43,6 +45,7 @@ class MainActivity : ComponentActivity() {
         requestedVin = intent?.getStringExtra(VehicleWidgetProvider.EXTRA_VIN)
         pendingWidgetAction = intent?.getStringExtra(VehicleWidgetProvider.EXTRA_WIDGET_ACTION)
         val container = (application as AlaraApplication).container
+        handleOAuthIntent(intent, container)
         setContent {
             val themeMode by container.vehicleRepository.themeMode
                 .collectAsStateWithLifecycle(initialValue = container.initialThemeMode)
@@ -96,6 +99,16 @@ class MainActivity : ComponentActivity() {
         requestedVin = intent.getStringExtra(VehicleWidgetProvider.EXTRA_VIN)
         intent.getStringExtra(VehicleWidgetProvider.EXTRA_WIDGET_ACTION)?.let {
             pendingWidgetAction = it
+        }
+        handleOAuthIntent(intent, (application as AlaraApplication).container)
+    }
+
+    private fun handleOAuthIntent(intent: Intent?, container: AppContainer) {
+        val data = intent?.data ?: return
+        if (data.scheme == BuildConfig.GOOGLE_OAUTH_SCHEME && data.path == "/oauth2redirect") {
+            lifecycleScope.launch {
+                container.cloudSyncManager.completeGoogleDriveAuth(data)
+            }
         }
     }
 }

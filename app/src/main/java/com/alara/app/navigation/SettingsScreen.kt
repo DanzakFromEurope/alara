@@ -880,21 +880,35 @@ private fun CloudSyncCard(
             Spacer(Modifier.height(14.dp))
 
             if (!status.isConnected) {
+                if (manager.isGoogleDriveConfigured) {
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            val res = manager.startGoogleDriveSignIn(context)
+                            if (res.isFailure) {
+                                onSnackbar(res.exceptionOrNull()?.message ?: "Could not open Google sign-in")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Connect Google Drive", maxLines = 1, softWrap = false)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    androidx.compose.material3.Button(
+                    androidx.compose.material3.OutlinedButton(
                         onClick = { createLauncher.launch("alara-sync.json") },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Create file", maxLines = 1, softWrap = false)
+                        Text("Create local file", maxLines = 1, softWrap = false)
                     }
                     androidx.compose.material3.OutlinedButton(
                         onClick = { openLauncher.launch(arrayOf("application/json", "*/*")) },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Open file", maxLines = 1, softWrap = false)
+                        Text("Open local file", maxLines = 1, softWrap = false)
                     }
                 }
             } else {

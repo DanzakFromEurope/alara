@@ -88,7 +88,10 @@ class CloudSyncManager(
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val gson: Gson = GsonBuilder().create()
     private val syncMutex = Mutex()
+    private val googleDriveBackend = GoogleDriveSyncBackend(context)
     @Volatile private var lastPullEpochMs: Long = 0L
+
+    val isGoogleDriveConfigured: Boolean get() = googleDriveBackend.isConfigured
 
     private val _status = MutableStateFlow(loadStatus())
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
@@ -137,6 +140,27 @@ class CloudSyncManager(
         _status.value = loadStatus()
     }
 
+    fun startGoogleDriveSignIn(activityContext: Context): Result<Unit> =
+        googleDriveBackend.startAuth(activityContext)
+
+    suspend fun completeGoogleDriveAuth(redirectUri: Uri): SyncResult {
+        val authRes = googleDriveBackend.handleAuthRedirect(redirectUri)
+        if (authRes.isFailure) {
+            val msg = authRes.exceptionOrNull()?.message ?: "Google Drive sign-in failed"
+            prefs.edit().putString(KEY_LAST_ERROR, msg).putString(KEY_LAST_MSG, msg).apply()
+            _status.value = loadStatus()
+            return SyncResult(false, msg)
+        }
+        prefs.edit()
+            .putString(KEY_PROVIDER, SyncProviderType.GOOGLE_DRIVE.name)
+            .putString(KEY_URI, "gdrive://Alara/alara-sync.json")
+            .putString(KEY_NAME, "alara-sync.json")
+            .remove(KEY_LAST_ERROR)
+            .apply()
+        _status.value = loadStatus()
+        return syncNow()
+    }
+
     private fun activeBackend(): SyncBackend? {
         val uriStr = prefs.getString(KEY_URI, null)?.takeIf { it.isNotBlank() } ?: return null
         val providerName = prefs.getString(KEY_PROVIDER, null)
@@ -148,7 +172,7 @@ class CloudSyncManager(
                 uri = Uri.parse(uriStr),
                 displayName = prefs.getString(KEY_NAME, null) ?: "alara-sync.json",
             )
-            SyncProviderType.GOOGLE_DRIVE,
+            SyncProviderType.GOOGLE_DRIVE -> if (googleDriveBackend.isSignedIn()) googleDriveBackend else null
             SyncProviderType.ONEDRIVE,
             SyncProviderType.WEBDAV,
             -> null
