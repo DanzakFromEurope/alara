@@ -2326,13 +2326,14 @@ private fun FleetMetricsList(
                     }
                     rows.forEachIndexed { idx, car ->
                         val carColor = palette[idx % palette.size]
+                        val sharePct = if (total30 > 0.0) ((car.km30 / total30) * 100.0).roundToInt() else null
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable { onSelectVin(car.vin) }
                                 .padding(horizontal = 4.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2365,6 +2366,14 @@ private fun FleetMetricsList(
                                         tint = scheme.error,
                                     )
                                 }
+                                Spacer(Modifier.weight(1f))
+                                sharePct?.let { pct ->
+                                    Text(
+                                        "$pct%",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = carColor,
+                                    )
+                                }
                             }
                             val meta = buildList {
                                 add("${distUnit.formatDistance(car.km30)} (30d)")
@@ -2379,23 +2388,6 @@ private fun FleetMetricsList(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(10.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(scheme.surfaceContainerHighest),
-                            ) {
-                                if (car.km30 > 0.0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth((car.km30 / maxCar30).toFloat().coerceIn(0.06f, 1f))
-                                            .fillMaxHeight()
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(carColor),
-                                    )
-                                }
-                            }
                         }
                     }
                 }
