@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -521,40 +523,18 @@ private fun TripDetailSheet(
             val fullStart = listOfNotNull(startPlaceLabel, trip.startAddress?.takeIf { it.isNotBlank() }).distinct().joinToString(" · ")
             val fullEnd = listOfNotNull(endPlaceLabel, trip.endAddress?.takeIf { it.isNotBlank() }).distinct().joinToString(" · ")
 
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Start", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-                    Text(
-                        formatEpochMs(trip.startTs, "d MMM, HH:mm"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-                if (fullStart.isNotBlank()) {
-                    Text(
-                        fullStart,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("End", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-                    Text(
-                        formatEpochMs(trip.endTs, "d MMM, HH:mm"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-                if (fullEnd.isNotBlank()) {
-                    Text(
-                        fullEnd,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-            }
+            TripEndpointRow(
+                label = "Start",
+                address = fullStart,
+                timestampMs = trip.startTs,
+                indicatorColor = scheme.primary,
+            )
+            TripEndpointRow(
+                label = "End",
+                address = fullEnd,
+                timestampMs = trip.endTs,
+                indicatorColor = scheme.outline,
+            )
 
             Hairline()
 
@@ -628,5 +608,47 @@ private fun TripDetailSheet(
                 TextButton(onClick = onDismiss) { Text("Close") }
             }
         }
+    }
+}
+
+/** One Start/End row in the trip detail sheet: dot indicator, label + full address, timestamp. */
+@Composable
+private fun TripEndpointRow(
+    label: String,
+    address: String,
+    timestampMs: Long,
+    indicatorColor: Color,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Box(
+            Modifier
+                .padding(top = 6.dp)
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(indicatorColor),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurfaceVariant,
+            )
+            if (address.isNotBlank()) {
+                Text(
+                    address,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurface,
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            formatEpochMs(timestampMs, "d MMM, HH:mm"),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurface,
+        )
     }
 }

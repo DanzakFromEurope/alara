@@ -265,6 +265,43 @@ fun MetricsScreen(
             val overallConsumption = remember(history, tripCapacity) {
                 tripCapacity?.let { history.estimatedConsumptionPer100Km(it) }
             }
+            // Fuel burned, fuel type and actual spend for the ICE emissions card.
+            val iceFuelStats = remember(history, tripCapacity, spec, vehicleState, vin) {
+                val defaultPricePerLitre = spec.energyPricePerUnit
+                val sessionCosts = SessionCostStore.loadForVin(context, vin)
+                val tankLitres = tripCapacity?.takeIf { it.unit == CapacityUnit.Litres }?.value
+                var liters = 0.0
+                var spendTotal = 0.0
+                var anyPriced = false
+                for (ev in history.refuelEvents(maxEvents = 50).filter { !it.isElectric }) {
+                    val entry = SessionCostStore.findForEvent(
+                        sessionCosts, ev.sessionKey, ev.startTs, ev.ts, isElectric = false,
+                    )
+                    val units = entry?.actualUnits
+                        ?: tankLitres?.let { it * (ev.deltaPercent / 100.0) }
+                        ?: continue
+                    liters += units
+                    val cost = when {
+                        entry != null -> units * entry.pricePerUnit * entry.rateToHome
+                        defaultPricePerLitre != null -> units * defaultPricePerLitre
+                        else -> null
+                    }
+                    if (cost != null) {
+                        spendTotal += cost
+                        anyPriced = true
+                    }
+                }
+                // Škoda diesels are badged TDI in the owner-entered engine/trim text.
+                val isDiesel = listOfNotNull(spec.engine, spec.trim, vehicleState?.name)
+                    .joinToString(" ")
+                    .lowercase()
+                    .contains("tdi")
+                IceFuelStats(
+                    fuelLiters = liters,
+                    isDiesel = isDiesel,
+                    fuelSpendHome = if (anyPriced) spendTotal else null,
+                )
+            }
 
             LazyColumn(
                 state = listState,
@@ -346,6 +383,17 @@ fun MetricsScreen(
                             vin = vin,
                             history = history,
                             spec = spec,
+                            vehicle = cached?.state,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                }
+                if (!isEvOrPhev && iceFuelStats.fuelLiters > 0.0) {
+                    item(key = "ice-impact-$vin") {
+                        IceImpactCard(
+                            fuelLiters = iceFuelStats.fuelLiters,
+                            isDiesel = iceFuelStats.isDiesel,
+                            fuelSpendHome = iceFuelStats.fuelSpendHome,
                             vehicle = cached?.state,
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
@@ -1826,6 +1874,13 @@ private data class FleetCarSummary(
     val km30: Double,
     val rangeKm: Double?,
     val energyPercent: Double?,
+)
+
+/** Fuel burned, fuel type and actual spend feeding [IceImpactCard] for pure ICE cars. */
+private data class IceFuelStats(
+    val fuelLiters: Double,
+    val isDiesel: Boolean,
+    val fuelSpendHome: Double?,
 )
 
 /** State words read better in sentence case: NOT_CHARGING -> "Not charging". */

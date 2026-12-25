@@ -238,3 +238,71 @@ object EvImpactCalculator {
         )
     }
 }
+
+/**
+ * Environmental & cost impact of a pure ICE car, plus what an equivalent EV would have
+ * emitted and spent for the same wheel work. The reverse of [EvImpactCalculator.ImpactSummary]:
+ * tailpipe CO₂, NOx and PM2.5 actually emitted by the fuel burned, the trees needed to
+ * offset that CO₂, and the grid CO₂ / home-charging cost an EV would have caused instead.
+ */
+data class IceImpactSummary(
+    val fuelLiters: Double,
+    val isDiesel: Boolean,
+    /** Tailpipe CO₂ emitted by burning [fuelLiters] (kg). */
+    val co2EmittedKg: Double,
+    /** Trees needed for one year to offset [co2EmittedKg] (21 kg CO₂/tree/year). */
+    val treesPerYearToOffset: Double,
+    /** Real-world Euro 6 tailpipe NOx emitted (grams). */
+    val noxEmittedGrams: Double,
+    /** Real-world Euro 6 exhaust PM2.5 particulates emitted (grams). */
+    val pm25EmittedGrams: Double,
+    /** Grid energy an EV would have drawn for the same wheel work (kWh). */
+    val evGridKwh: Double,
+    /** Grid CO₂ an equivalent EV would have emitted (kg). */
+    val evCo2Kg: Double,
+    /** CO₂ an equivalent EV would have saved vs this car (kg, never negative). */
+    val co2EvWouldSaveKg: Double,
+    /** What the equivalent EV energy would cost at home. */
+    val evCostHome: Double,
+    /** Money an EV would have saved vs the actual fuel spend; null when fuel spend is unknown. */
+    val moneyEvWouldSaveHome: Double?,
+)
+
+/**
+ * Computes [IceImpactSummary] from the fuel actually burned.
+ *
+ * Energy equivalence: 1 L diesel = 9.9 kWh chemical at ~35% ICE drivetrain efficiency,
+ * 1 L petrol = 8.9 kWh at ~28%; an EV needs that wheel work divided by 0.85 (drivetrain
+ * + charging losses) from the grid.
+ */
+fun computeIceImpact(
+    fuelLiters: Double,
+    isDiesel: Boolean,
+    fuelSpendHome: Double?,
+    electricityPricePerKwh: Double,
+    gridCo2GPerKwh: Double,
+): IceImpactSummary {
+    val co2EmittedKg = fuelLiters * (if (isDiesel) 2.68 else 2.31)
+    val treesPerYearToOffset = co2EmittedKg / 21.0
+    val noxEmittedGrams = fuelLiters * (if (isDiesel) 5.0 else 0.65)
+    val pm25EmittedGrams = fuelLiters * (if (isDiesel) 0.10 else 0.03)
+    val wheelKwh = fuelLiters * (if (isDiesel) 9.9 * 0.35 else 8.9 * 0.28)
+    val evGridKwh = wheelKwh / 0.85
+    val evCo2Kg = evGridKwh * gridCo2GPerKwh / 1000.0
+    val co2EvWouldSaveKg = (co2EmittedKg - evCo2Kg).coerceAtLeast(0.0)
+    val evCostHome = evGridKwh * electricityPricePerKwh
+    val moneyEvWouldSaveHome = fuelSpendHome?.let { it - evCostHome }
+    return IceImpactSummary(
+        fuelLiters = fuelLiters,
+        isDiesel = isDiesel,
+        co2EmittedKg = co2EmittedKg,
+        treesPerYearToOffset = treesPerYearToOffset,
+        noxEmittedGrams = noxEmittedGrams,
+        pm25EmittedGrams = pm25EmittedGrams,
+        evGridKwh = evGridKwh,
+        evCo2Kg = evCo2Kg,
+        co2EvWouldSaveKg = co2EvWouldSaveKg,
+        evCostHome = evCostHome,
+        moneyEvWouldSaveHome = moneyEvWouldSaveHome,
+    )
+}

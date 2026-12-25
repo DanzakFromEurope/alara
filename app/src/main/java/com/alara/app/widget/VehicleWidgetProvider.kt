@@ -335,6 +335,7 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_car_name, "Alara")
                 views.setViewVisibility(R.id.widget_lock_pill, View.GONE)
                 views.setViewVisibility(R.id.widget_charging_row, View.GONE)
+                views.setViewVisibility(R.id.widget_charging_icon, View.GONE)
                 views.setViewVisibility(R.id.widget_actions_row, View.GONE)
                 views.setTextViewText(R.id.widget_range_value, "—")
                 views.setTextViewText(R.id.widget_energy_value, "—")
@@ -403,10 +404,13 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                         charging.targetSocInPercent?.let { add("→ $it%") }
                     }
                     views.setViewVisibility(R.id.widget_charging_row, View.VISIBLE)
+                    views.setViewVisibility(R.id.widget_charging_icon, View.VISIBLE)
+                    views.setInt(R.id.widget_charging_icon, "setColorFilter", palette.accentColor)
                     views.setTextViewText(R.id.widget_charging_text, parts.joinToString(" · "))
                     views.setProgressBar(R.id.widget_charging_progress, 100, soc.coerceIn(0, 100), false)
                 } else {
                     views.setViewVisibility(R.id.widget_charging_row, View.GONE)
+                    views.setViewVisibility(R.id.widget_charging_icon, View.GONE)
                 }
 
                 // Capability-aware quick actions (EV, PHEV, and ICE with Aux heat / Ventilate)
@@ -560,6 +564,7 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(R.id.widget_compact_energy, "—")
                     views.setTextViewText(R.id.widget_compact_range, "Open app")
                     views.setViewVisibility(R.id.widget_compact_charging_progress, View.GONE)
+                    views.setViewVisibility(R.id.widget_compact_charging_icon, View.GONE)
                     views.setViewVisibility(R.id.widget_compact_climate_btn, View.INVISIBLE)
                 } else {
                     val title = state.accountLabel?.takeIf { it.isNotBlank() } ?: vehicle.name ?: vehicle.vin
@@ -586,6 +591,13 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                         engine?.fuelLevelInPercent
                     }
                     val isCharging = vehicle.charging?.state?.equals("CHARGING", ignoreCase = true) == true
+                    views.setViewVisibility(
+                        R.id.widget_compact_charging_icon,
+                        if (isCharging) View.VISIBLE else View.GONE,
+                    )
+                    if (isCharging) {
+                        views.setInt(R.id.widget_compact_charging_icon, "setColorFilter", palette.accentColor)
+                    }
                     views.setTextViewText(
                         R.id.widget_compact_energy,
                         pct?.let { "${it.roundToInt()}%" } ?: "—",

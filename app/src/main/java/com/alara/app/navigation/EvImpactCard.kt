@@ -47,14 +47,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.alara.app.AlaraApplication
+import com.alara.app.data.ElectricityTariffStore
 import com.alara.app.data.EvImpactPrefs
 import com.alara.app.data.EvImpactSettings
 import com.alara.app.data.SessionCostStore
+import com.alara.core.model.AppCurrency
 import com.alara.core.model.ComparisonFuel
 import com.alara.core.model.EvImpactCalculator
 import com.alara.core.model.VehicleSnapshot
 import com.alara.core.model.VehicleSpec
 import com.alara.core.model.VehicleState
+import com.alara.core.model.computeIceImpact
 import com.alara.core.model.distanceSince
 import com.alara.core.model.refuelEvents
 import com.alara.core.model.resolveCapacity
@@ -405,6 +408,200 @@ internal fun EvImpactCard(
     }
 }
 
+/**
+ * ICE emissions & EV comparison card shown in Metrics for pure combustion cars.
+ * The reverse of [EvImpactCard]: tailpipe CO₂, NOx & PM2.5 actually emitted by the fuel
+ * burned, plus what an equivalent EV would have emitted on the grid and cost at home for
+ * the same wheel work. Shares the grid-intensity assumptions with [EvImpactCard].
+ */
+@Composable
+internal fun IceImpactCard(
+    fuelLiters: Double,
+    isDiesel: Boolean,
+    fuelSpendHome: Double?,
+    vehicle: VehicleState?,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val currency = LocalAppCurrency.current
+    val gridClient = remember(context) {
+        (context.applicationContext as AlaraApplication).container.gridCarbonClient
+    }
+
+    val settings = remember { EvImpactPrefs.load(context) }
+
+    val countryCode = remember(vehicle?.parkingPosition?.formattedAddress) {
+        EvImpactCalculator.inferCountryCode(vehicle?.parkingPosition?.formattedAddress)
+    }
+    var liveGridCo2 by remember(countryCode) { mutableStateOf<Double?>(null) }
+
+    LaunchedEffect(countryCode, settings.gridMode) {
+        if (settings.gridMode == EvImpactSettings.MODE_AUTO) {
+            liveGridCo2 = gridClient.fetchGridCo2GPerKwh(countryCode)
+        }
+    }
+
+    val effectiveGridCo2 = when (settings.gridMode) {
+        EvImpactSettings.MODE_SOLAR -> 0.0
+        EvImpactSettings.MODE_EU -> 250.0
+        EvImpactSettings.MODE_CUSTOM -> settings.customGridCo2GPerKwh
+        else -> liveGridCo2 ?: EvImpactCalculator.defaultGridCo2GPerKwh(countryCode)
+    }
+    val gridSourceLabel = when (settings.gridMode) {
+        EvImpactSettings.MODE_SOLAR -> "0 g/kWh · Solar"
+        EvImpactSettings.MODE_EU -> "250 g/kWh · EU avg"
+        EvImpactSettings.MODE_CUSTOM -> "${settings.customGridCo2GPerKwh.roundToInt()} g/kWh · Custom"
+        else -> {
+            val tag = if (liveGridCo2 != null) "live ${countryCode.uppercase()}" else "${countryCode.uppercase()} avg"
+            "${effectiveGridCo2.roundToInt()} g/kWh · $tag"
+        }
+    }
+
+    // Home-charging price for the EV comparison: the configured dual-tariff rate when
+    // present, otherwise a currency-aware household default.
+    val tariffConfig = remember { ElectricityTariffStore.load(context) }
+    val peakPrice = tariffConfig.peakPricePerKwh
+    val offPeakPrice = tariffConfig.offPeakPricePerKwh
+    val electricityPricePerKwh = when {
+        tariffConfig.enabled && peakPrice != null -> peakPrice
+        tariffConfig.enabled && offPeakPrice != null -> offPeakPrice
+        else -> defaultElectricityPricePerKwh(currency)
+    }
+
+    val impact = remember(fuelLiters, isDiesel, fuelSpendHome, electricityPricePerKwh, effectiveGridCo2) {
+        computeIceImpact(
+            fuelLiters = fuelLiters,
+            isDiesel = isDiesel,
+            fuelSpendHome = fuelSpendHome,
+            electricityPricePerKwh = electricityPricePerKwh,
+            gridCo2GPerKwh = effectiveGridCo2,
+        )
+    }
+
+    val fuelLabel = if (isDiesel) "diesel" else "petrol"
+    val moneySaved = impact.moneyEvWouldSaveHome
+    val scheme = MaterialTheme.colorScheme
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(AppIcons.LocalGasStation, null, Modifier.size(16.dp), tint = scheme.primary)
+                Spacer(Modifier.width(8.dp))
+                MicroLabel("ICE emissions & EV comparison")
+            }
+            Spacer(Modifier.height(10.dp))
+            Hairline()
+            Spacer(Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = formatCo2(impact.co2EmittedKg),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                    )
+                    MicroLabel(
+                        "CO₂ emitted · ${String.format(Locale.ROOT, "%.1f", fuelLiters)} L $fuelLabel",
+                    )
+                    if (impact.treesPerYearToOffset >= 0.1) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "≈ ${String.format(Locale.ROOT, "%.1f", impact.treesPerYearToOffset)} trees / yr to offset",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    if (moneySaved != null) {
+                        val sign = if (moneySaved >= 0) "+" else "-"
+                        Text(
+                            text = "$sign${currency.format(abs(moneySaved), 0)}",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (moneySaved >= 0) scheme.primary else scheme.error,
+                        )
+                        MicroLabel("EV would save at home")
+                    } else {
+                        Text(
+                            text = formatCo2(impact.co2EvWouldSaveKg),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.primary,
+                        )
+                        MicroLabel("CO₂ an EV would save")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Energy equivalence summary
+            Text(
+                text = "${String.format(Locale.ROOT, "%.1f", fuelLiters)} L $fuelLabel burned" +
+                    " ≈ ${String.format(Locale.ROOT, "%.1f", impact.evGridKwh)} kWh from the grid" +
+                    " would do the same wheel work in an EV",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            // Side-by-side CO₂ comparison bar
+            val maxCo2 = maxOf(impact.co2EmittedKg, impact.evCo2Kg, 0.1)
+            Co2BarRow(
+                label = "Your ${fuelLabel.replaceFirstChar { it.uppercase() }} (tailpipe)",
+                valueText = formatCo2(impact.co2EmittedKg),
+                fraction = (impact.co2EmittedKg / maxCo2).toFloat().coerceIn(0f, 1f),
+                barColor = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+            )
+            Spacer(Modifier.height(8.dp))
+            Co2BarRow(
+                label = "Equivalent EV ($gridSourceLabel)",
+                valueText = formatCo2(impact.evCo2Kg),
+                fraction = (impact.evCo2Kg / maxCo2).toFloat().coerceIn(0f, 1f),
+                barColor = scheme.primary,
+            )
+
+            // Local air quality impact (tailpipe NOx & PM2.5)
+            Spacer(Modifier.height(14.dp))
+            MicroLabel("Tailpipe pollutants emitted")
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AirPollutantTile(
+                    name = "NOx",
+                    valueText = formatMassG(impact.noxEmittedGrams),
+                    intensity = if (isDiesel) 1f else 0.13f,
+                    modifier = Modifier.weight(1f),
+                )
+                AirPollutantTile(
+                    name = "PM2.5 soot",
+                    valueText = formatMassG(impact.pm25EmittedGrams),
+                    intensity = if (isDiesel) 1f else 0.3f,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun Co2BarRow(
     label: String,
@@ -593,6 +790,23 @@ private fun EvImpactSettingsDialog(
             }
         }
     }
+}
+
+/** Fallback household electricity price per kWh when no dual-tariff rate is configured. */
+private fun defaultElectricityPricePerKwh(currency: AppCurrency): Double = when (currency) {
+    AppCurrency.EUR -> 0.28
+    AppCurrency.CZK -> 6.5
+    AppCurrency.GBP -> 0.26
+    AppCurrency.USD -> 0.17
+    AppCurrency.PLN -> 1.10
+    AppCurrency.CHF -> 0.30
+    AppCurrency.AUD -> 0.30
+    AppCurrency.NZD -> 0.32
+    AppCurrency.ZAR -> 3.00
+    AppCurrency.SEK -> 2.20
+    AppCurrency.NOK -> 2.00
+    AppCurrency.DKK -> 2.60
+    AppCurrency.HUF -> 90.0
 }
 
 private fun formatCo2(kg: Double): String {
