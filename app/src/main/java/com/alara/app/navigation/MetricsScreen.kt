@@ -324,7 +324,7 @@ fun MetricsScreen(
 
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 164.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item(key = "car-$vin") {
@@ -2015,7 +2015,7 @@ private fun FleetMetricsList(
 
     LazyColumn(
         state = state,
-        contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 164.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // --- Fleet Health & Security Strip ---
@@ -2204,9 +2204,9 @@ private fun FleetMetricsList(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(MaterialTheme.shapes.medium)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { onSelectVin(car.vin) }
-                                        .padding(vertical = 4.dp),
+                                        .padding(horizontal = 4.dp, vertical = 6.dp),
                                     verticalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     Row(
@@ -2329,55 +2329,56 @@ private fun FleetMetricsList(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { onSelectVin(car.vin) }
-                                .padding(vertical = 4.dp),
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Bottom,
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                Box(
+                                    Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(carColor),
+                                )
+                                Text(
+                                    car.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(carColor),
+                                )
+                                // Lock / charging status dot.
+                                when {
+                                    car.isCharging -> Icon(
+                                        AppIcons.BatteryChargingFull, null,
+                                        Modifier.size(14.dp),
+                                        tint = scheme.primary,
                                     )
-                                    Text(
-                                        car.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    car.isLocked == false -> Icon(
+                                        AppIcons.LockOpen, null,
+                                        Modifier.size(14.dp),
+                                        tint = scheme.error,
                                     )
-                                    // Lock / charging status dot.
-                                    when {
-                                        car.isCharging -> Icon(
-                                            AppIcons.BatteryChargingFull, null,
-                                            Modifier.size(14.dp),
-                                            tint = scheme.primary,
-                                        )
-                                        car.isLocked == false -> Icon(
-                                            AppIcons.LockOpen, null,
-                                            Modifier.size(14.dp),
-                                            tint = scheme.error,
-                                        )
-                                    }
                                 }
-                                val meta = buildList {
-                                    add("${distUnit.formatDistance(car.km30)} (30d)")
-                                    car.spend30dHome?.let { add(homeCurrency.format(it, 0)) }
-                                    car.rangeKm?.let { add("${distUnit.formatDistance(it)} range") }
-                                    car.energyPercent?.let { add("${it.roundToInt()}%") }
-                                }.joinToString(" · ")
-                                Text(meta, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                             }
+                            val meta = buildList {
+                                add("${distUnit.formatDistance(car.km30)} (30d)")
+                                car.spend30dHome?.let { add(homeCurrency.format(it, 0)) }
+                                car.rangeKm?.let { add("${distUnit.formatDistance(it)} range") }
+                                car.energyPercent?.let { add("${it.roundToInt()}%") }
+                            }.joinToString(" · ")
+                            Text(
+                                meta,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
