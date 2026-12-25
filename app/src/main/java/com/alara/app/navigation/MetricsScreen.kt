@@ -2340,33 +2340,38 @@ private fun FleetMetricsList(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Box(
-                                    Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(carColor),
-                                )
-                                Text(
-                                    car.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                // Lock / charging status dot.
-                                when {
-                                    car.isCharging -> Icon(
-                                        AppIcons.BatteryChargingFull, null,
-                                        Modifier.size(14.dp),
-                                        tint = scheme.primary,
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(carColor),
                                     )
-                                    car.isLocked == false -> Icon(
-                                        AppIcons.LockOpen, null,
-                                        Modifier.size(14.dp),
-                                        tint = scheme.error,
+                                    Text(
+                                        car.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
+                                    // Lock / charging status dot.
+                                    when {
+                                        car.isCharging -> Icon(
+                                            AppIcons.BatteryChargingFull, null,
+                                            Modifier.size(14.dp),
+                                            tint = scheme.primary,
+                                        )
+                                        car.isLocked == false -> Icon(
+                                            AppIcons.LockOpen, null,
+                                            Modifier.size(14.dp),
+                                            tint = scheme.error,
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.weight(1f))
                                 sharePct?.let { pct ->
                                     Text(
                                         "$pct%",
