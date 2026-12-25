@@ -620,10 +620,9 @@ private fun TripEndpointRow(
     indicatorColor: Color,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
-                .padding(top = 6.dp)
                 .size(8.dp)
                 .clip(CircleShape)
                 .background(indicatorColor),

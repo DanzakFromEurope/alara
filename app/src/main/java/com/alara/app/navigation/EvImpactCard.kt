@@ -457,23 +457,26 @@ internal fun IceImpactCard(
         }
     }
 
-    // Home-charging price for the EV comparison: the configured dual-tariff rate when
-    // present, otherwise a currency-aware household default.
+    // Blended EV charging price (70% home + 20% public AC + 10% DC fast) for a realistic comparison.
     val tariffConfig = remember { ElectricityTariffStore.load(context) }
     val peakPrice = tariffConfig.peakPricePerKwh
     val offPeakPrice = tariffConfig.offPeakPricePerKwh
-    val electricityPricePerKwh = when {
+    val homeRate = when {
+        tariffConfig.enabled && offPeakPrice != null && peakPrice != null -> (offPeakPrice + peakPrice) / 2.0
         tariffConfig.enabled && peakPrice != null -> peakPrice
         tariffConfig.enabled && offPeakPrice != null -> offPeakPrice
         else -> defaultElectricityPricePerKwh(currency)
     }
+    val blendedEvPricePerKwh = homeRate * (0.70 + 0.20 * 1.65 + 0.10 * 2.50)
+    val effectiveFuelSpend = fuelSpendHome
+        ?: (fuelLiters * EvImpactCalculator.defaultFuelPricePerLiter(currency, if (isDiesel) ComparisonFuel.Diesel else ComparisonFuel.Petrol))
 
-    val impact = remember(fuelLiters, isDiesel, fuelSpendHome, electricityPricePerKwh, effectiveGridCo2) {
+    val impact = remember(fuelLiters, isDiesel, effectiveFuelSpend, blendedEvPricePerKwh, effectiveGridCo2) {
         computeIceImpact(
             fuelLiters = fuelLiters,
             isDiesel = isDiesel,
-            fuelSpendHome = fuelSpendHome,
-            electricityPricePerKwh = electricityPricePerKwh,
+            fuelSpendHome = effectiveFuelSpend,
+            electricityPricePerKwh = blendedEvPricePerKwh,
             gridCo2GPerKwh = effectiveGridCo2,
         )
     }
@@ -511,9 +514,7 @@ internal fun IceImpactCard(
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface,
                     )
-                    MicroLabel(
-                        "CO₂ emitted · ${String.format(Locale.ROOT, "%.1f", fuelLiters)} L $fuelLabel",
-                    )
+                    MicroLabel("CO₂ emitted")
                     if (impact.treesPerYearToOffset >= 0.1) {
                         Spacer(Modifier.height(2.dp))
                         Text(
@@ -535,7 +536,13 @@ internal fun IceImpactCard(
                             fontWeight = FontWeight.SemiBold,
                             color = if (moneySaved >= 0) scheme.primary else scheme.error,
                         )
-                        MicroLabel("EV would save at home")
+                        MicroLabel("EV would save")
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "≈ ${currency.format(impact.evCostHome, 0)} home/AC/DC",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
                     } else {
                         Text(
                             text = formatCo2(impact.co2EvWouldSaveKg),
@@ -543,7 +550,7 @@ internal fun IceImpactCard(
                             fontWeight = FontWeight.SemiBold,
                             color = scheme.primary,
                         )
-                        MicroLabel("CO₂ an EV would save")
+                        MicroLabel("CO₂ EV would save")
                     }
                 }
             }
