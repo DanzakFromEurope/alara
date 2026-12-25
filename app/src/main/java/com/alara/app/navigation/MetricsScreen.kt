@@ -1829,9 +1829,13 @@ private fun FleetMetricsList(
                 val lockedRaw = vehicleState?.status?.overall?.get("locked")
                 val isLocked = when {
                     lockedRaw == null -> null
-                    lockedRaw.equals("LOCKED", ignoreCase = true) -> true
-                    lockedRaw.equals("UNLOCKED", ignoreCase = true) -> false
-                    else -> lockedRaw.equals("true", ignoreCase = true)
+                    lockedRaw.equals("LOCKED", ignoreCase = true) ||
+                        lockedRaw.equals("YES", ignoreCase = true) ||
+                        lockedRaw.equals("true", ignoreCase = true) -> true
+                    lockedRaw.equals("UNLOCKED", ignoreCase = true) ||
+                        lockedRaw.equals("NO", ignoreCase = true) ||
+                        lockedRaw.equals("false", ignoreCase = true) -> false
+                    else -> null
                 }
                 val isCharging = vehicleState?.charging?.state
                     ?.equals("CHARGING", ignoreCase = true) == true
