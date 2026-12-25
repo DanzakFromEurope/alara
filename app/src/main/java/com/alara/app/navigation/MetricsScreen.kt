@@ -396,6 +396,52 @@ fun MetricsScreen(
                         v.fuelStatus?.carType?.contains("ELECTRIC", ignoreCase = true) == true ||
                         v.fuelStatus?.carType?.contains("HYBRID", ignoreCase = true) == true
                 } == true
+                item(key = "gamification-$vin") {
+                    val gamificationSummary = remember(
+                        detectedTrips,
+                        history,
+                        isEvOrPhev,
+                        overallConsumption,
+                        cachedVehicles.size,
+                    ) {
+                        val firstTs = history.firstOrNull()?.ts ?: System.currentTimeMillis()
+                        val trackedKm = history.distanceSince(firstTs)
+                        val events = history.refuelEvents()
+                        val electricEvents = events.filter { it.isElectric }
+                        val tariff = com.alara.app.data.ElectricityTariffStore.load(context)
+                        val offPeakCount = if (tariff.enabled) {
+                            electricEvents.count { tariff.isOffPeak(it.startTs) }
+                        } else {
+                            0
+                        }
+                        val usableKwh = evCapacity?.value ?: 32.3
+                        val co2Saved = if (isEvOrPhev && electricEvents.isNotEmpty()) {
+                            val totalKwh = electricEvents.sumOf {
+                                it.integratedKwh ?: (it.deltaPercent / 100.0) * usableKwh
+                            }
+                            // Rough CO₂ saved vs petrol (~1.1 kg CO₂ saved per kWh on CZ/EU grid)
+                            (totalKwh * 0.45).coerceAtLeast(0.0)
+                        } else {
+                            0.0
+                        }
+                        val serviceCount = ServiceLogStore.loadAll(context).count { it.vin == vin }
+                        com.alara.core.model.GamificationCalculator.compute(
+                            trips = detectedTrips,
+                            isElectric = isEvOrPhev,
+                            overallAvgConsumption = overallConsumption,
+                            totalTrackedKm = trackedKm,
+                            co2SavedKg = co2Saved,
+                            offPeakSessionCount = offPeakCount,
+                            totalElectricSessionCount = electricEvents.size,
+                            serviceLogCount = serviceCount,
+                            fleetCarCount = cachedVehicles.size,
+                        )
+                    }
+                    GamificationCard(
+                        summary = gamificationSummary,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
                 if (isEvOrPhev) {
                     item(key = "ev-impact-$vin") {
                         EvImpactCard(
