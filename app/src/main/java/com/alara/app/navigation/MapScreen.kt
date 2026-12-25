@@ -364,7 +364,7 @@ fun MapScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(bottom = 120.dp),
+                .padding(bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (latitude != null && longitude != null) {

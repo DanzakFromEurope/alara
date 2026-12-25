@@ -199,7 +199,7 @@ fun MetricsScreen(
                         FilterChip(
                             selected = showFleet,
                             onClick = { showFleet = !showFleet },
-                            label = { Text(if (showFleet) "All cars" else "Fleet") },
+                            label = { Text(if (showFleet) "Single car" else "Fleet") },
                             leadingIcon = {
                                 Icon(AppIcons.DirectionsCar, contentDescription = null, Modifier.size(16.dp))
                             },
