@@ -441,6 +441,9 @@ fun VehicleScreen(
                         item { FuelSection(it, fuelCapacity, state.spec.energyPricePerUnit) }
                     }
                     v.charging?.let {
+                        val canSetCurrent = v.operations.any { op -> op.name == "setChargingCurrent" }
+                        val canSetMode = v.operations.any { op -> op.name == "setChargeMode" } &&
+                            it.availableChargeModes?.isNotEmpty() == true
                         item {
                             ChargingSection(
                                 it,
@@ -450,10 +453,14 @@ fun VehicleScreen(
                                 chargeLimitConfig = if (supportsChargeLimit) vclConfig else null,
                                 supportsNativeLimit = supportsNativeLimit,
                                 supportsVirtualLimit = supportsVirtualLimit,
+                                canSetChargingCurrent = canSetCurrent,
+                                canSetChargeMode = canSetMode,
                                 pendingCommand = state.pendingCommand,
                                 onConfigChange = ::updateVclConfig,
                                 onSendCommand = ::dispatchCommand,
                                 onManagePresets = { showManagePresetsDialog = true },
+                                onSetChargingCurrent = { activeDialog = CommandDialog.SetChargingCurrent },
+                                onSetChargeMode = { activeDialog = CommandDialog.SetChargeMode },
                             )
                         }
                     }
@@ -509,12 +516,23 @@ fun VehicleScreen(
                         if ("setChargingLimit" in quickOpNames || supportsNativeLimit) {
                             add("setChargingLimit")
                         }
+                        if (v.charging != null) {
+                            add("setChargingCurrent")
+                            add("setChargeMode")
+                        }
                         if (v.chargingProfiles != null) {
                             add("updateChargingProfile")
                         }
                     }
+                    val supportedExtraOps = setOf(
+                        "startCharging", "stopCharging", "setChargingCurrent", "setChargingLimit",
+                        "setChargeMode", "startAirConditioning", "stopAirConditioning",
+                        "startAuxiliaryHeating", "stopAuxiliaryHeating",
+                        "startActiveVentilation", "stopActiveVentilation",
+                    )
                     val commands = v.operations.filter { op ->
                         if (op.name in coveredByQuickActions) return@filter false
+                        if (op.name !in supportedExtraOps) return@filter false
                         when (op.name) {
                             "setChargeMode" -> v.charging?.availableChargeModes?.isNotEmpty() == true
                             "setChargingLimit" -> v.charging?.targetSocInPercent != null
@@ -1162,6 +1180,7 @@ private fun FuelSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChargingSection(
     c: com.alara.core.model.ChargingSection,
@@ -1171,10 +1190,14 @@ private fun ChargingSection(
     chargeLimitConfig: VirtualChargeLimitConfig? = null,
     supportsNativeLimit: Boolean = false,
     supportsVirtualLimit: Boolean = false,
+    canSetChargingCurrent: Boolean = false,
+    canSetChargeMode: Boolean = false,
     pendingCommand: VehicleCommand? = null,
     onConfigChange: (VirtualChargeLimitConfig) -> Unit = {},
     onSendCommand: (VehicleCommand) -> Unit = {},
     onManagePresets: () -> Unit = {},
+    onSetChargingCurrent: () -> Unit = {},
+    onSetChargeMode: () -> Unit = {},
 ) {
     SectionCard("Charging", AppIcons.EvStation, c.capturedAtEpochMs) {
         ChargingProgressGauge(charging = c)
@@ -1240,6 +1263,51 @@ private fun ChargingSection(
         KVEnum("Charge mode", c.preferredChargeMode)
         KV("Max current (AC)", c.maxChargeCurrentAcAmpere?.let { "$it A" } ?: c.maxChargeCurrentAc?.let { pretty(it) })
         KV("At saved location", c.isVehicleInSavedLocation?.let { if (it) "Yes" else "No" })
+        if (canSetChargingCurrent || canSetChargeMode) {
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (canSetChargingCurrent) {
+                    val currentLabel = c.maxChargeCurrentAcAmpere?.let { "$it A" }
+                        ?: c.maxChargeCurrentAc?.let { pretty(it) }
+                    AssistChip(
+                        onClick = onSetChargingCurrent,
+                        enabled = pendingCommand == null,
+                        label = {
+                            if (pendingCommand is VehicleCommand.SetChargingCurrent) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(
+                                    if (currentLabel != null) "AC current · $currentLabel" else "Set AC current",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        },
+                    )
+                }
+                if (canSetChargeMode) {
+                    val modeLabel = c.preferredChargeMode?.let { pretty(it) }
+                    AssistChip(
+                        onClick = onSetChargeMode,
+                        enabled = pendingCommand == null,
+                        label = {
+                            if (pendingCommand is VehicleCommand.SetChargeMode) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(
+                                    if (modeLabel != null) "Mode · $modeLabel" else "Set charge mode",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+        }
         if (chargeLimitConfig != null) {
             Spacer(Modifier.height(10.dp))
             Hairline()
