@@ -29,6 +29,7 @@ import com.alara.core.storage.VirtualChargeLimitConfig
 import com.alara.core.storage.VirtualChargeLimitStore
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -503,6 +504,9 @@ class CloudSyncManager(
                     .putBoolean(KEY_HAS_ENC_KEYS, encryptedKeysBlob != null)
                     .apply()
                 finish(SyncResult(true, msg, needsPassphraseToImportKeys = needsPass))
+            } catch (e: CancellationException) {
+                _status.value = loadStatus()
+                throw e
             } catch (e: Exception) {
                 val msg = "Sync failed: ${e.message ?: "could not access file"}"
                 prefs.edit()
