@@ -23,6 +23,8 @@ import com.alara.core.model.DistanceUnit
 import com.alara.core.model.VehicleSnapshot
 import com.alara.core.model.VehicleSpec
 import com.alara.core.storage.SettingsStore
+import com.alara.core.storage.SmartChargeScheduleConfig
+import com.alara.core.storage.SmartChargeScheduleStore
 import com.alara.core.storage.SmartClimateSchedule
 import com.alara.core.storage.SmartClimateScheduleStore
 import com.alara.core.storage.VirtualChargeLimitConfig
@@ -393,6 +395,13 @@ class CloudSyncManager(
                     if (addedAnySchedule) {
                         SmartClimateScheduler.rescheduleAll(context)
                     }
+                    // Merge Smart Charge Schedules per VIN when not configured locally.
+                    val scsPrefs = context.getSharedPreferences("smart_charge_schedule_v1", Context.MODE_PRIVATE)
+                    remote.smartChargeSchedules.orEmpty().forEach { (vin, remoteCfg) ->
+                        if (!scsPrefs.contains("offpeak_$vin")) {
+                            SmartChargeScheduleStore.save(context, vin, remoteCfg)
+                        }
+                    }
                     // Merge Quick Action button order per VIN when not customized locally.
                     val qaPrefs = context.getSharedPreferences("quick_actions_order_v1", Context.MODE_PRIVATE)
                     remote.quickActionOrders.orEmpty().forEach { (vin, order) ->
@@ -431,6 +440,7 @@ class CloudSyncManager(
                 val allEvImpact = EvImpactPrefs.load(context)
                 val localTariff = ElectricityTariffStore.load(context)
                 val allClimateSchedules = SmartClimateScheduleStore.loadAll(context)
+                val allChargeSchedules = SmartChargeScheduleStore.loadAll(context)
                 val allQuickActionOrders = context
                     .getSharedPreferences("quick_actions_order_v1", Context.MODE_PRIVATE)
                     .all
@@ -467,6 +477,7 @@ class CloudSyncManager(
                         it.enabled || it.peakPricePerKwh != null || it.offPeakPricePerKwh != null
                     },
                     chargeLimits = allChargeLimits.takeIf { it.isNotEmpty() },
+                    smartChargeSchedules = allChargeSchedules.takeIf { it.isNotEmpty() },
                     smartClimateSchedules = allClimateSchedules.takeIf { it.isNotEmpty() },
                     quickActionOrders = allQuickActionOrders.takeIf { it.isNotEmpty() },
                 )
@@ -631,6 +642,7 @@ class CloudSyncManager(
         val evImpactSettings: EvImpactSettings? = null,
         val electricityTariff: ElectricityTariffConfig? = null,
         val chargeLimits: Map<String, VirtualChargeLimitConfig>? = null,
+        val smartChargeSchedules: Map<String, SmartChargeScheduleConfig>? = null,
         val smartClimateSchedules: Map<String, List<SmartClimateSchedule>>? = null,
         val quickActionOrders: Map<String, String>? = null,
     )

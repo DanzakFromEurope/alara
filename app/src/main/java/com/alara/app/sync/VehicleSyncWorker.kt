@@ -13,7 +13,10 @@ import com.alara.app.AlaraApplication
 import com.alara.app.widget.VehicleWidgetProvider
 import com.alara.core.model.CommandOutcome
 import com.alara.core.model.VehicleCommand
+import com.alara.core.storage.SmartChargeScheduleStore
 import com.alara.core.storage.VirtualChargeLimitStore
+import com.alara.app.navigation.SavedPlacesStore
+import com.alara.core.model.haversineMeters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
@@ -80,6 +83,53 @@ class VehicleSyncWorker(
                         }
                     }
                 }
+
+                // Virtual off-peak / scheduled charging for EVs/PHEVs without native charge modes.
+                val chargeSched = SmartChargeScheduleStore.load(applicationContext, v)
+                val hasNativeChargeModes = state.charging?.availableChargeModes?.any {
+                    it.equals("PREFERRED_CHARGING_TIMES", ignoreCase = true) ||
+                        it.equals("HOME_STORAGE_CHARGING", ignoreCase = true)
+                } == true
+                val isPluggedIn = state.charging?.plugConnectionState?.equals("CONNECTED", ignoreCase = true) == true
+                if (chargeSched.offPeakOnly && !hasNativeChargeModes && isPluggedIn &&
+                    System.currentTimeMillis() - chargeSched.lastActionAtEpochMs > VCL_RETRIGGER_MS
+                ) {
+                    val allowedByLocation = if (!chargeSched.homeOnly) {
+                        true
+                    } else {
+                        val places = SavedPlacesStore.load(applicationContext)
+                        val lat = state.parkingPosition?.latitude
+                        val lon = state.parkingPosition?.longitude
+                        if (places.isEmpty() || lat == null || lon == null) {
+                            true
+                        } else {
+                            places.any { haversineMeters(lat, lon, it.latitude, it.longitude) <= 250.0 }
+                        }
+                    }
+                    if (allowedByLocation) {
+                        val account = accounts.find { v in it.vehicleVins }
+                        val inWindow = chargeSched.isInOffPeakWindow()
+                        if (account != null) {
+                            if (isCharging && !inWindow) {
+                                val outcome = repository.sendCommand(account, v, VehicleCommand.StopCharging)
+                                if (outcome is CommandOutcome.Accepted) {
+                                    SmartChargeScheduleStore.markAction(applicationContext, v)
+                                }
+                            } else if (!isCharging && inWindow) {
+                                val soc = state.charging?.batterySocInPercent ?: 0
+                                val limitCfg = VirtualChargeLimitStore.load(applicationContext, v)
+                                val target = if (limitCfg.enabled) limitCfg.targetPercent else 100
+                                if (soc < target) {
+                                    val outcome = repository.sendCommand(account, v, VehicleCommand.StartCharging)
+                                    if (outcome is CommandOutcome.Accepted) {
+                                        SmartChargeScheduleStore.markAction(applicationContext, v)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 val isUnlockedParked = alertSettings.unlockedEnabled &&
                     state.status?.overall?.get("locked")?.equals("NO", ignoreCase = true) == true &&
                     state.parkingPosition?.state != "IN_MOTION"

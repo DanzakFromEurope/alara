@@ -128,6 +128,8 @@ import com.alara.core.ui.theme.LocalDistanceUnit
 import com.alara.core.model.VehicleState
 import com.alara.core.model.VinValidator
 import com.alara.core.storage.ChargeLimitPreset
+import com.alara.core.storage.SmartChargeScheduleConfig
+import com.alara.core.storage.SmartChargeScheduleStore
 import com.alara.core.storage.VirtualChargeLimitConfig
 import com.alara.core.storage.VirtualChargeLimitStore
 import com.alara.core.model.burnsFuel
@@ -442,9 +444,20 @@ fun VehicleScreen(
                     }
                     v.charging?.let {
                         val canSetCurrent = v.operations.any { op -> op.name == "setChargingCurrent" }
+                        val preferredOffPeakMode = it.availableChargeModes?.firstOrNull { mode ->
+                            mode.equals("PREFERRED_CHARGING_TIMES", ignoreCase = true) ||
+                                mode.equals("HOME_STORAGE_CHARGING", ignoreCase = true)
+                        }
                         val canSetMode = v.operations.any { op -> op.name == "setChargeMode" } &&
                             it.availableChargeModes?.isNotEmpty() == true
+                        val supportsVirtualSchedule = preferredOffPeakMode == null &&
+                            v.operations.any { op -> op.name == "startCharging" } &&
+                            v.operations.any { op -> op.name == "stopCharging" }
                         item {
+                            var chargeSchedConfig by remember(v.vin) {
+                                mutableStateOf(SmartChargeScheduleStore.load(context, v.vin))
+                            }
+                            var showChargeSchedSheet by remember(v.vin) { mutableStateOf(false) }
                             ChargingSection(
                                 it,
                                 evCapacity,
@@ -455,6 +468,14 @@ fun VehicleScreen(
                                 supportsVirtualLimit = supportsVirtualLimit,
                                 canSetChargingCurrent = canSetCurrent,
                                 canSetChargeMode = canSetMode,
+                                nativeOffPeakModeName = preferredOffPeakMode,
+                                supportsVirtualSchedule = supportsVirtualSchedule,
+                                chargeScheduleConfig = chargeSchedConfig,
+                                onChargeScheduleChange = { updated ->
+                                    chargeSchedConfig = updated
+                                    SmartChargeScheduleStore.save(context, v.vin, updated)
+                                },
+                                onEditChargeSchedule = { showChargeSchedSheet = true },
                                 pendingCommand = state.pendingCommand,
                                 onConfigChange = ::updateVclConfig,
                                 onSendCommand = ::dispatchCommand,
@@ -462,6 +483,17 @@ fun VehicleScreen(
                                 onSetChargingCurrent = { activeDialog = CommandDialog.SetChargingCurrent },
                                 onSetChargeMode = { activeDialog = CommandDialog.SetChargeMode },
                             )
+                            if (showChargeSchedSheet) {
+                                SmartChargeScheduleSheet(
+                                    config = chargeSchedConfig,
+                                    onDismiss = { showChargeSchedSheet = false },
+                                    onSave = { updated ->
+                                        chargeSchedConfig = updated
+                                        SmartChargeScheduleStore.save(context, v.vin, updated)
+                                        showChargeSchedSheet = false
+                                    },
+                                )
+                            }
                         }
                     }
                     v.airConditioning?.let { item { AcSection(it, state.outsideTemperatureCelsius) } }
@@ -1192,6 +1224,11 @@ private fun ChargingSection(
     supportsVirtualLimit: Boolean = false,
     canSetChargingCurrent: Boolean = false,
     canSetChargeMode: Boolean = false,
+    nativeOffPeakModeName: String? = null,
+    supportsVirtualSchedule: Boolean = false,
+    chargeScheduleConfig: SmartChargeScheduleConfig = SmartChargeScheduleConfig(),
+    onChargeScheduleChange: (SmartChargeScheduleConfig) -> Unit = {},
+    onEditChargeSchedule: () -> Unit = {},
     pendingCommand: VehicleCommand? = null,
     onConfigChange: (VirtualChargeLimitConfig) -> Unit = {},
     onSendCommand: (VehicleCommand) -> Unit = {},
@@ -1322,6 +1359,239 @@ private fun ChargingSection(
                 onSendCommand = onSendCommand,
                 onManagePresets = onManagePresets,
             )
+        }
+        if (nativeOffPeakModeName != null || supportsVirtualSchedule) {
+            Spacer(Modifier.height(10.dp))
+            Hairline()
+            Spacer(Modifier.height(10.dp))
+            ChargeScheduleSection(
+                currentNativeMode = c.preferredChargeMode,
+                nativeOffPeakModeName = nativeOffPeakModeName,
+                config = chargeScheduleConfig,
+                pendingCommand = pendingCommand,
+                onConfigChange = onChargeScheduleChange,
+                onSendCommand = onSendCommand,
+                onEditWindow = onEditChargeSchedule,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChargeScheduleSection(
+    currentNativeMode: String?,
+    nativeOffPeakModeName: String?,
+    config: SmartChargeScheduleConfig,
+    pendingCommand: VehicleCommand?,
+    onConfigChange: (SmartChargeScheduleConfig) -> Unit,
+    onSendCommand: (VehicleCommand) -> Unit,
+    onEditWindow: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isNative = nativeOffPeakModeName != null
+    val isOffPeakActive = if (isNative) {
+        currentNativeMode != null && !currentNativeMode.equals("MANUAL", ignoreCase = true)
+    } else {
+        config.offPeakOnly
+    }
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Charge schedule",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (isNative) {
+                        if (isOffPeakActive) "Off-peak · car timer" else "Immediate when plugged in"
+                    } else {
+                        if (isOffPeakActive) {
+                            "Off-peak · ${config.windowLabel()}${if (config.homeOnly) " · Home" else ""}"
+                        } else {
+                            "Immediate when plugged in"
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            if (!isNative) {
+                IconButton(onClick = onEditWindow) {
+                    Icon(
+                        AppIcons.Edit,
+                        contentDescription = "Edit off-peak hours",
+                        modifier = Modifier.size(18.dp),
+                        tint = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FilterChip(
+                selected = !isOffPeakActive,
+                onClick = {
+                    if (!isOffPeakActive) return@FilterChip
+                    if (isNative) {
+                        onSendCommand(VehicleCommand.SetChargeMode("MANUAL"))
+                    } else {
+                        onConfigChange(config.copy(offPeakOnly = false))
+                    }
+                },
+                enabled = pendingCommand == null,
+                label = { Text("Immediate") },
+            )
+            FilterChip(
+                selected = isOffPeakActive,
+                onClick = {
+                    if (isOffPeakActive) return@FilterChip
+                    if (isNative && nativeOffPeakModeName != null) {
+                        onSendCommand(VehicleCommand.SetChargeMode(nativeOffPeakModeName))
+                    } else {
+                        onConfigChange(config.copy(offPeakOnly = true))
+                    }
+                },
+                enabled = pendingCommand == null,
+                label = { Text("Off-peak only") },
+            )
+        }
+        if (!isNative && isOffPeakActive) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Managed by Alara — pauses charging outside off-peak hours and resumes when off-peak starts.",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SmartChargeScheduleSheet(
+    config: SmartChargeScheduleConfig,
+    onDismiss: () -> Unit,
+    onSave: (SmartChargeScheduleConfig) -> Unit,
+) {
+    var startHour by remember { mutableStateOf(config.startHour) }
+    var endHour by remember { mutableStateOf(config.endHour) }
+    var allDayWeekends by remember { mutableStateOf(config.allDayWeekends) }
+    var homeOnly by remember { mutableStateOf(config.homeOnly) }
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = scheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Off-peak charging window",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Hairline()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Start hour", style = MaterialTheme.typography.bodyMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { startHour = (startHour + 23) % 24 }) { Text("−") }
+                    Text(
+                        "%02d:00".format(startHour),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    IconButton(onClick = { startHour = (startHour + 1) % 24 }) { Text("+") }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("End hour", style = MaterialTheme.typography.bodyMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { endHour = (endHour + 23) % 24 }) { Text("−") }
+                    Text(
+                        "%02d:00".format(endHour),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    IconButton(onClick = { endHour = (endHour + 1) % 24 }) { Text("+") }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("All-day weekends", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Allow charging any time on Saturday & Sunday",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = allDayWeekends, onCheckedChange = { allDayWeekends = it })
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Home / Saved places only", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Never pause charging at public chargers away from saved places",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = homeOnly, onCheckedChange = { homeOnly = it })
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = {
+                        onSave(
+                            config.copy(
+                                startHour = startHour,
+                                endHour = endHour,
+                                allDayWeekends = allDayWeekends,
+                                homeOnly = homeOnly,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Save")
+                }
+            }
         }
     }
 }
