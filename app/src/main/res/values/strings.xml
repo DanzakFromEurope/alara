@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_description">At-a-glance range, fuel/battery, mileage, and lock status for your Škoda</string>
+    <string name="widget_description">At-a-glance range, fuel/battery, mileage, lock status, and quick actions for your car</string>
+    <string name="widget_compact_description">Compact 2×2 battery/fuel, range, and one-tap climate widget</string>
 </resources>

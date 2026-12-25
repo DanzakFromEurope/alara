@@ -200,9 +200,13 @@ fun SettingsScreen(
                     }
                 }
                 item {
+                    val widgetContext = LocalContext.current
                     AppearanceCard(
                         mode = viewModel.themeMode,
-                        onSelect = viewModel::applyThemeMode,
+                        onSelect = {
+                            viewModel.applyThemeMode(it)
+                            com.alara.app.widget.VehicleWidgetProvider.requestUpdate(widgetContext)
+                        },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
@@ -212,6 +216,11 @@ fun SettingsScreen(
                         onSelect = viewModel::applyDistanceUnit,
                         currency = viewModel.homeCurrency,
                         onSelectCurrency = viewModel::applyHomeCurrency,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                item {
+                    WidgetSettingsCard(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
@@ -245,6 +254,88 @@ fun SettingsScreen(
 }
 
 /** App theme selector (System, MB Light, MB Dark, Mamba Lime, Italy Blue). */
+@Composable
+private fun WidgetSettingsCard(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    var climateTemp by remember { mutableStateOf(com.alara.app.widget.WidgetPrefs.loadClimateTemp(context)) }
+
+    fun updateTemp(next: Double) {
+        val clamped = next.coerceIn(16.0, 28.0)
+        climateTemp = clamped
+        com.alara.app.widget.WidgetPrefs.saveClimateTemp(context, clamped)
+        com.alara.app.widget.VehicleWidgetProvider.requestUpdate(context)
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    AppIcons.Thermostat,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    "Home screen widgets",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Quick climate target",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "Used by the one-tap Climate button on widgets",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    androidx.compose.material3.IconButton(
+                        onClick = { updateTemp(climateTemp - 0.5) },
+                        enabled = climateTemp > 16.0,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(AppIcons.Remove, "Decrease temperature", Modifier.size(18.dp))
+                    }
+                    Text(
+                        String.format(java.util.Locale.ROOT, "%.1f°C", climateTemp),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.primary,
+                    )
+                    androidx.compose.material3.IconButton(
+                        onClick = { updateTemp(climateTemp + 0.5) },
+                        enabled = climateTemp < 28.0,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(AppIcons.Add, "Increase temperature", Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AppearanceCard(
     mode: ThemeMode,
