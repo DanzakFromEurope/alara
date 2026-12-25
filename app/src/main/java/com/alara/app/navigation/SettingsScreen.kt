@@ -643,6 +643,7 @@ private fun SmartAlertsCard(
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     var settings by remember { mutableStateOf(SmartAlertManager.loadSettings(context)) }
+    var showBatteryOptDialog by remember { mutableStateOf(false) }
     var notificationsAllowed by remember {
         mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
     }
@@ -659,6 +660,50 @@ private fun SmartAlertsCard(
         notificationsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
         settings = next
         SmartAlertManager.saveSettings(context, next)
+        if (enabling) {
+            val pm = context.getSystemService(android.os.PowerManager::class.java)
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)) {
+                showBatteryOptDialog = true
+            }
+        }
+    }
+
+    if (showBatteryOptDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showBatteryOptDialog = false },
+            containerColor = scheme.surface,
+            titleContentColor = scheme.onSurface,
+            textContentColor = scheme.onSurfaceVariant,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Allow unrestricted background sync?") },
+            text = {
+                Text(
+                    "Android and Samsung battery optimization can delay smart alerts, off-peak charging, and cloud sync while your phone is asleep. Setting Alara to Unrestricted in Battery settings keeps alerts timely.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBatteryOptDialog = false
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.parse("package:${context.packageName}"),
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                ) {
+                    Text("Open battery settings")
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showBatteryOptDialog = false }) {
+                    Text("Not now")
+                }
+            },
+        )
     }
 
     Card(
