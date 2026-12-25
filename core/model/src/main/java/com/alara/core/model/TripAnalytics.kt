@@ -63,12 +63,28 @@ fun List<VehicleSnapshot>.detectTrips(
         }
 
         // Level drop only counts when the gauge went down — a rise means refuel/recharge.
-        val dropPct: Double? = when {
-            isElectric && prev.socPercent != null && cur.socPercent != null ->
-                (prev.socPercent - cur.socPercent).takeIf { it > 0.0 }
-            !isElectric && prev.fuelPercent != null && cur.fuelPercent != null ->
-                (prev.fuelPercent - cur.fuelPercent).takeIf { it > 0.0 }
-            else -> null
+        // Some cars (e.g. CitigoE iV) update SoC a few minutes before odometer catches up, so if
+        // `prev` and `cur` have the same level, look back up to 60 min at `prevOdo` for the pre-trip level.
+        val rawStart: Double? = if (isElectric) prev.socPercent else prev.fuelPercent
+        val endLevel: Double? = if (isElectric) cur.socPercent else cur.fuelPercent
+        val startLevel: Double? = if (rawStart != null && endLevel != null && rawStart <= endLevel) {
+            var best: Double = rawStart
+            var j = i - 2
+            while (j >= 0 && sorted[j].mileageKm == prevOdo && cur.ts - sorted[j].ts <= 60L * 60_000L) {
+                val cand = if (isElectric) sorted[j].socPercent else sorted[j].fuelPercent
+                if (cand != null && cand > best) {
+                    best = cand
+                }
+                j--
+            }
+            best
+        } else {
+            rawStart
+        }
+        val dropPct: Double? = if (startLevel != null && endLevel != null) {
+            (startLevel - endLevel).takeIf { it > 0.0 }
+        } else {
+            null
         }
 
         val estimatedUnits = if (dropPct != null && capacityUnits != null && capacityUnits > 0.0) {
