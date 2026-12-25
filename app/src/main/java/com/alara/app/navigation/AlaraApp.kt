@@ -83,8 +83,8 @@ private const val ROUTE_VEHICLE = "vehicle/{vin}?fromSwipe={fromSwipe}"
 fun AlaraApp(
     container: AppContainer,
     startVin: String? = null,
-    promptStopCharge: Boolean = false,
-    onPromptStopChargeConsumed: () -> Unit = {},
+    pendingWidgetAction: String? = null,
+    onWidgetActionConsumed: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val currentRoute by navController.currentBackStackEntryAsState()
@@ -111,8 +111,8 @@ fun AlaraApp(
             ROUTE_GARAGE
         }
     }
-    LaunchedEffect(startVin, promptStopCharge) {
-        if (startDestination != null && startVin != null && promptStopCharge) {
+    LaunchedEffect(startVin, pendingWidgetAction) {
+        if (startDestination != null && startVin != null && pendingWidgetAction != null) {
             navController.navigate("vehicle/$startVin") {
                 launchSingleTop = true
             }
@@ -270,8 +270,8 @@ fun AlaraApp(
                 VehicleScreen(
                     vin = vin,
                     imageLoader = container.imageLoader,
-                    promptStopCharge = promptStopCharge && (startVin == null || startVin == vin),
-                    onPromptStopChargeConsumed = onPromptStopChargeConsumed,
+                    pendingWidgetAction = pendingWidgetAction.takeIf { startVin == null || startVin == vin },
+                    onWidgetActionConsumed = onWidgetActionConsumed,
                     viewModel = viewModel(
                         factory = VehicleViewModelFactory(
                             repository = container.vehicleRepository,

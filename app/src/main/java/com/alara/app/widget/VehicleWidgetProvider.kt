@@ -65,8 +65,11 @@ class VehicleWidgetProvider : AppWidgetProvider() {
     companion object {
         /** VIN the widget's card opens, so a tap lands on the car whose data is shown. */
         const val EXTRA_VIN = "com.alara.app.widget.EXTRA_VIN"
-        /** When true, MainActivity opens the Stop Charging confirmation prompt immediately. */
-        const val EXTRA_PROMPT_STOP_CHARGE = "com.alara.app.widget.EXTRA_PROMPT_STOP_CHARGE"
+        /** Optional dialog action to open immediately in VehicleScreen ("stop_charge", "aux_heat", "ventilate"). */
+        const val EXTRA_WIDGET_ACTION = "com.alara.app.widget.EXTRA_WIDGET_ACTION"
+        const val WIDGET_ACTION_STOP_CHARGE = "stop_charge"
+        const val WIDGET_ACTION_AUX_HEAT = "aux_heat"
+        const val WIDGET_ACTION_VENTILATE = "ventilate"
 
         private const val ACTION_REFRESH = "com.alara.app.widget.ACTION_REFRESH"
         private const val ACTION_PAGE = "com.alara.app.widget.ACTION_PAGE"
@@ -406,60 +409,96 @@ class VehicleWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.widget_charging_row, View.GONE)
                 }
 
-                // Capability-aware quick actions
+                // Capability-aware quick actions (EV, PHEV, and ICE with Aux heat / Ventilate)
                 val ops = vehicle.operations.associateBy { it.name }
-                val supportsClimate = "startAirConditioning" in ops ||
-                    ops["startAuxiliaryHeating"]?.let { !it.requiresSpin } == true
-                val climateActive = vehicle.airConditioning?.state?.equals("ON", ignoreCase = true) == true ||
-                    vehicle.auxiliaryHeating?.state?.equals("ON", ignoreCase = true) == true
+                val supportsAc = "startAirConditioning" in ops
+                val auxOp = ops["startAuxiliaryHeating"]
+                val supportsAux = auxOp != null
+                val auxNeedsSpin = auxOp?.requiresSpin == true
+                val climateActive = vehicle.airConditioning?.state?.equals("ON", ignoreCase = true) == true
+                val auxActive = vehicle.auxiliaryHeating?.state?.equals("ON", ignoreCase = true) == true
                 val supportsCharge = "startCharging" in ops || "stopCharging" in ops
 
-                if (supportsClimate || supportsCharge) {
+                if (supportsAc || supportsAux || supportsCharge) {
                     views.setViewVisibility(R.id.widget_actions_row, View.VISIBLE)
-                    if (supportsClimate) {
-                        val tempStr = String.format(Locale.ROOT, "%.0f°", WidgetPrefs.loadClimateTemp(context))
-                        views.setViewVisibility(R.id.widget_action_climate, View.VISIBLE)
-                        views.setTextViewText(
-                            R.id.widget_action_climate,
-                            if (climateActive) "Stop climate" else "Climate $tempStr",
-                        )
-                        views.setTextColor(
-                            R.id.widget_action_climate,
-                            if (climateActive) palette.accentColor else palette.textPrimary,
-                        )
-                        views.setOnClickPendingIntent(
-                            R.id.widget_action_climate,
-                            broadcastIntent(context, ACTION_TOGGLE_CLIMATE, rcBase + 4, widgetId),
-                        )
-                    } else {
-                        views.setViewVisibility(R.id.widget_action_climate, View.GONE)
+                    when {
+                        supportsAc -> {
+                            val tempStr = String.format(Locale.ROOT, "%.0f°", WidgetPrefs.loadClimateTemp(context))
+                            views.setViewVisibility(R.id.widget_action_climate, View.VISIBLE)
+                            views.setTextViewText(
+                                R.id.widget_action_climate,
+                                if (climateActive) "Stop climate" else "Climate $tempStr",
+                            )
+                            views.setTextColor(
+                                R.id.widget_action_climate,
+                                if (climateActive) palette.accentColor else palette.textPrimary,
+                            )
+                            views.setOnClickPendingIntent(
+                                R.id.widget_action_climate,
+                                broadcastIntent(context, ACTION_TOGGLE_CLIMATE, rcBase + 4, widgetId),
+                            )
+                        }
+                        supportsAux -> {
+                            views.setViewVisibility(R.id.widget_action_climate, View.VISIBLE)
+                            views.setTextViewText(
+                                R.id.widget_action_climate,
+                                if (auxActive) "Stop heat" else "Aux heat",
+                            )
+                            views.setTextColor(
+                                R.id.widget_action_climate,
+                                if (auxActive) palette.accentColor else palette.textPrimary,
+                            )
+                            views.setOnClickPendingIntent(
+                                R.id.widget_action_climate,
+                                if (auxNeedsSpin && !auxActive) {
+                                    openAppPendingIntent(context, state.vin, rcBase + 4, WIDGET_ACTION_AUX_HEAT)
+                                } else {
+                                    broadcastIntent(context, ACTION_TOGGLE_CLIMATE, rcBase + 4, widgetId)
+                                },
+                            )
+                        }
+                        else -> views.setViewVisibility(R.id.widget_action_climate, View.GONE)
                     }
 
-                    if (supportsCharge) {
-                        views.setViewVisibility(R.id.widget_action_charge, View.VISIBLE)
-                        if (isCharging) {
-                            // Safety: open the app to confirm stopping an active charge
-                            views.setTextViewText(R.id.widget_action_charge, "Stop charge")
-                            views.setTextColor(R.id.widget_action_charge, palette.accentColor)
+                    when {
+                        supportsCharge -> {
+                            views.setViewVisibility(R.id.widget_action_charge, View.VISIBLE)
+                            if (isCharging) {
+                                views.setTextViewText(R.id.widget_action_charge, "Stop charge")
+                                views.setTextColor(R.id.widget_action_charge, palette.accentColor)
+                                views.setOnClickPendingIntent(
+                                    R.id.widget_action_charge,
+                                    openAppPendingIntent(
+                                        context,
+                                        state.vin,
+                                        requestCode = rcBase + 5,
+                                        widgetAction = WIDGET_ACTION_STOP_CHARGE,
+                                    ),
+                                )
+                            } else {
+                                views.setTextViewText(R.id.widget_action_charge, "Start charge")
+                                views.setTextColor(R.id.widget_action_charge, palette.textPrimary)
+                                views.setOnClickPendingIntent(
+                                    R.id.widget_action_charge,
+                                    broadcastIntent(context, ACTION_START_CHARGING, rcBase + 6, widgetId),
+                                )
+                            }
+                        }
+                        supportsAux -> {
+                            views.setViewVisibility(R.id.widget_action_charge, View.VISIBLE)
+                            views.setTextViewText(R.id.widget_action_charge, "Ventilate")
+                            views.setTextColor(R.id.widget_action_charge, palette.textPrimary)
                             views.setOnClickPendingIntent(
                                 R.id.widget_action_charge,
                                 openAppPendingIntent(
                                     context,
                                     state.vin,
-                                    requestCode = rcBase + 5,
-                                    promptStopCharge = true,
+                                    requestCode = rcBase + 6,
+                                    widgetAction = WIDGET_ACTION_VENTILATE,
                                 ),
                             )
-                        } else {
-                            views.setTextViewText(R.id.widget_action_charge, "Start charge")
-                            views.setTextColor(R.id.widget_action_charge, palette.textPrimary)
-                            views.setOnClickPendingIntent(
-                                R.id.widget_action_charge,
-                                broadcastIntent(context, ACTION_START_CHARGING, rcBase + 6, widgetId),
-                            )
                         }
-                    } else {
-                        views.setViewVisibility(R.id.widget_action_charge, View.GONE)
+                        else -> views.setViewVisibility(R.id.widget_action_charge, View.GONE)
                     }
                 } else {
                     views.setViewVisibility(R.id.widget_actions_row, View.GONE)
@@ -604,12 +643,12 @@ class VehicleWidgetProvider : AppWidgetProvider() {
             context: Context,
             vin: String?,
             requestCode: Int,
-            promptStopCharge: Boolean = false,
+            widgetAction: String? = null,
         ): PendingIntent {
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 if (vin != null) putExtra(EXTRA_VIN, vin)
-                if (promptStopCharge) putExtra(EXTRA_PROMPT_STOP_CHARGE, true)
+                if (widgetAction != null) putExtra(EXTRA_WIDGET_ACTION, widgetAction)
             }
             return PendingIntent.getActivity(
                 context,

@@ -35,13 +35,13 @@ class MainActivity : ComponentActivity() {
 
     /** VIN requested by a widget card tap; consumed by the nav host as its start car. */
     private var requestedVin by mutableStateOf<String?>(null)
-    private var promptStopCharge by mutableStateOf(false)
+    private var pendingWidgetAction by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestedVin = intent?.getStringExtra(VehicleWidgetProvider.EXTRA_VIN)
-        promptStopCharge = intent?.getBooleanExtra(VehicleWidgetProvider.EXTRA_PROMPT_STOP_CHARGE, false) == true
+        pendingWidgetAction = intent?.getStringExtra(VehicleWidgetProvider.EXTRA_WIDGET_ACTION)
         val container = (application as AlaraApplication).container
         setContent {
             val themeMode by container.vehicleRepository.themeMode
@@ -81,8 +81,8 @@ class MainActivity : ComponentActivity() {
                         AlaraApp(
                             container = container,
                             startVin = requestedVin,
-                            promptStopCharge = promptStopCharge,
-                            onPromptStopChargeConsumed = { promptStopCharge = false },
+                            pendingWidgetAction = pendingWidgetAction,
+                            onWidgetActionConsumed = { pendingWidgetAction = null },
                         )
                     }
                 }
@@ -94,8 +94,8 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedVin = intent.getStringExtra(VehicleWidgetProvider.EXTRA_VIN)
-        if (intent.getBooleanExtra(VehicleWidgetProvider.EXTRA_PROMPT_STOP_CHARGE, false)) {
-            promptStopCharge = true
+        intent.getStringExtra(VehicleWidgetProvider.EXTRA_WIDGET_ACTION)?.let {
+            pendingWidgetAction = it
         }
     }
 }
