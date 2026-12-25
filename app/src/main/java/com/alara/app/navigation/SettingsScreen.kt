@@ -109,6 +109,7 @@ fun SettingsScreen(
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var showHelpScreen by remember { mutableStateOf(false) }
     LaunchedEffect(viewModel.snackbar) {
         viewModel.snackbar?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -246,6 +247,53 @@ fun SettingsScreen(
                         )
                     }
                 }
+                item {
+                    val scheme = MaterialTheme.colorScheme
+                    Card(
+                        onClick = { showHelpScreen = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                AppIcons.Info,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Help & guides",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    "Cloud sync, family sharing, battery & smart charging",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                AppIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            if (showHelpScreen) {
+                HelpScreenDialog(onDismiss = { showHelpScreen = false })
             }
             ScrollToTopButton(
                 listState = listState,
