@@ -21,6 +21,8 @@ data class DetectedTrip(
     val startLon: Double?,
     val endLat: Double?,
     val endLon: Double?,
+    val startAddress: String? = null,
+    val endAddress: String? = null,
 )
 
 /** Distance-weighted average consumption for one ISO week. */
@@ -98,6 +100,8 @@ fun List<VehicleSnapshot>.detectTrips(
             startLon = prev.longitude,
             endLat = cur.latitude,
             endLon = cur.longitude,
+            startAddress = prev.address?.takeIf { it.isNotBlank() },
+            endAddress = cur.address?.takeIf { it.isNotBlank() },
         )
     }
 

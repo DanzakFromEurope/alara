@@ -66,14 +66,16 @@ private fun matchSavedPlace(
     return places.firstOrNull { haversineMeters(it.latitude, it.longitude, lat, lon) <= 200.0 }
 }
 
-/** Short route label for a trip, e.g. "Home → Work", or null when no saved place matches. */
+/** Short route label for a trip, e.g. "Home → Work", falling back to recorded snapshot addresses. */
 private fun tripRouteLabel(trip: DetectedTrip, places: List<SavedPlace>): String? {
-    val from = matchSavedPlace(trip.startLat, trip.startLon, places)
-    val to = matchSavedPlace(trip.endLat, trip.endLon, places)
+    val from = matchSavedPlace(trip.startLat, trip.startLon, places)?.name
+        ?: trip.startAddress?.takeIf { it.isNotBlank() }
+    val to = matchSavedPlace(trip.endLat, trip.endLon, places)?.name
+        ?: trip.endAddress?.takeIf { it.isNotBlank() }
     return when {
-        from != null && to != null && from.id != to.id -> "${from.name} → ${to.name}"
-        to != null -> "→ ${to.name}"
-        from != null -> "${from.name} →"
+        from != null && to != null && from != to -> "$from → $to"
+        to != null -> to
+        from != null -> from
         else -> null
     }
 }
