@@ -4,6 +4,7 @@ import android.content.Context
 import com.alara.core.common.AppDispatchers
 import com.alara.core.model.VehicleSnapshot
 import com.alara.core.model.VehicleState
+import com.alara.core.model.compactConsecutiveDuplicates
 import com.alara.core.model.haversineMeters
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -89,8 +90,13 @@ class VehicleHistoryStore(
                     nowMs - last.ts < minIntervalMs
                 if (unchanged) return@withContext
                 list += snapshot
-                while (list.size > MAX_ENTRIES_PER_VIN) list.removeAt(0)
-                all[vin] = list
+                val compacted = list.compactConsecutiveDuplicates()
+                val trimmed = if (compacted.size > MAX_ENTRIES_PER_VIN) {
+                    compacted.takeLast(MAX_ENTRIES_PER_VIN)
+                } else {
+                    compacted
+                }
+                all[vin] = trimmed
                 _history.value = all
                 writeAtomically(gson.toJson(HistoryJson(all)))
             }
@@ -113,7 +119,7 @@ class VehicleHistoryStore(
                         chargePowerKw = existing.chargePowerKw ?: snap.chargePowerKw,
                     )
                 }
-                val sorted = mergedByTs.values.sortedBy { it.ts }
+                val sorted = mergedByTs.values.sortedBy { it.ts }.compactConsecutiveDuplicates()
                 val trimmed = if (sorted.size > MAX_ENTRIES_PER_VIN) {
                     sorted.takeLast(MAX_ENTRIES_PER_VIN)
                 } else {
@@ -151,12 +157,12 @@ class VehicleHistoryStore(
             val text = file.readText()
             val wrapped = gson.fromJson(text, HistoryJson::class.java)?.vehicles
             if (wrapped != null) {
-                return wrapped.filterValues { it != null }.mapValues { it.value!! }
+                return wrapped.filterValues { it != null }.mapValues { it.value!!.compactConsecutiveDuplicates() }
             }
             // Files written by older builds stored the bare VIN -> snapshots map.
             gson.fromJson<Map<String, List<VehicleSnapshot>>>(text, bareMapType)
                 ?.filterValues { it != null }
-                ?.mapValues { it.value!! }
+                ?.mapValues { it.value!!.compactConsecutiveDuplicates() }
                 ?: emptyMap()
         }.getOrDefault(emptyMap())
 

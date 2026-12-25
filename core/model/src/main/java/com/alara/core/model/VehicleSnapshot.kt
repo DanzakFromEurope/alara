@@ -26,7 +26,40 @@ data class VehicleSnapshot(
     val chargeType: String? = null,
     val chargePowerKw: Double? = null,
     val outsideTempC: Double? = null,
-)
+) {
+    /** True when every recorded vehicle measurement matches [other], ignoring [ts]. */
+    fun hasSameStateAs(other: VehicleSnapshot): Boolean =
+        mileageKm == other.mileageKm &&
+            fuelPercent == other.fuelPercent &&
+            socPercent == other.socPercent &&
+            rangeKm == other.rangeKm &&
+            latitude == other.latitude &&
+            longitude == other.longitude &&
+            address == other.address &&
+            acActive == other.acActive &&
+            chargeType == other.chargeType &&
+            chargePowerKw == other.chargePowerKw &&
+            outsideTempC == other.outsideTempC
+}
+
+/**
+ * Collapses runs of 3+ consecutive identical snapshots (ignoring `ts`) down to just the
+ * first and last snapshot of each plateau. Preserves exact arrival/departure timestamps,
+ * trip detection, charging sessions, and charts while eliminating parked-poll bloat.
+ */
+fun List<VehicleSnapshot>.compactConsecutiveDuplicates(): List<VehicleSnapshot> {
+    if (size <= 2) return this
+    val out = ArrayList<VehicleSnapshot>(size)
+    for (snap in this) {
+        val n = out.size
+        if (n >= 2 && out[n - 2].hasSameStateAs(out[n - 1]) && out[n - 1].hasSameStateAs(snap)) {
+            out[n - 1] = snap
+        } else {
+            out += snap
+        }
+    }
+    return out
+}
 
 data class DailyDistance(val day: LocalDate, val km: Double)
 
