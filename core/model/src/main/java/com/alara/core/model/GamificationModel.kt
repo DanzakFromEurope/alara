@@ -72,7 +72,7 @@ object GamificationCalculator {
             .minOfOrNull { it.consumptionPer100Km!! }
             ?: ratedTrips.minOfOrNull { it.consumptionPer100Km!! }
         val longestTripKm = trips.maxOfOrNull { it.distanceKm }
-        val bestWeekConsumption = trips.weeklyEfficiencyTrends().minOfOrNull { it.avgConsumptionPer100Km }
+        val bestWeekConsumption = trips.weeklyEfficiencyTrends().minOfOrNull { it.avgPer100Km }
 
         // Eco-Score (0–100):
         // - Base 55 when we have trips (or 50 if none yet)
