@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Garage
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -820,6 +822,8 @@ private fun CloudSyncCard(
     val status by manager.status.collectAsState()
     var showExportPassDialog by remember { mutableStateOf(false) }
     var showImportPassDialog by remember { mutableStateOf(false) }
+    var showFilePassDialog by remember { mutableStateOf(false) }
+    var showUnlockFileDialog by remember { mutableStateOf(false) }
 
     val createLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
@@ -841,7 +845,9 @@ private fun CloudSyncCard(
             scope.launch {
                 val res = manager.syncNow()
                 onSnackbar(if (res.success) "Connected $name · ${res.message}" else res.message)
-                if (res.needsPassphraseToImportKeys) {
+                if (res.needsFilePassphrase) {
+                    showUnlockFileDialog = true
+                } else if (res.needsPassphraseToImportKeys) {
                     showImportPassDialog = true
                 }
             }
@@ -892,18 +898,101 @@ private fun CloudSyncCard(
                     }
                 }
             } else {
-                Text(
-                    status.displayName ?: "alara-sync.json",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                status.lastMessage?.let { msg ->
-                    val timePart = status.lastSyncEpochMs?.let {
-                        " · ${com.alara.core.common.formatEpochMs(it, "d MMM HH:mm")}"
-                    } ?: ""
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        "$msg$timePart",
+                        status.displayName ?: "alara-sync.json",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = scheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            status.providerType?.label ?: "Local file",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    if (status.isFileEncrypted) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = scheme.primaryContainer,
+                        ) {
+                            Text(
+                                "Encrypted",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+                status.locationDetail?.let { loc ->
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        loc,
                         style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                if (status.isLocalOnly) {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = scheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "Saved to local phone storage — changes won't sync to Google Drive automatically. Native Google Drive & OneDrive sync is coming next.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                if (!status.lastError.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = scheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            status.lastError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                } else {
+                    status.lastMessage?.let { msg ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                val pullLabel = status.lastPullEpochMs?.let { com.alara.core.common.formatEpochMs(it, "d MMM HH:mm") }
+                val pushLabel = status.lastPushEpochMs?.let { com.alara.core.common.formatEpochMs(it, "d MMM HH:mm") }
+                if (pullLabel != null || pushLabel != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        buildString {
+                            if (pullLabel != null) append("Last pull: $pullLabel")
+                            if (pullLabel != null && pushLabel != null) append("  ·  ")
+                            if (pushLabel != null) append("Last push: $pushLabel")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant,
                     )
                 }
@@ -936,7 +1025,8 @@ private fun CloudSyncCard(
                             scope.launch {
                                 val res = manager.syncNow()
                                 onSnackbar(res.message)
-                                if (res.needsPassphraseToImportKeys) showImportPassDialog = true
+                                if (res.needsFilePassphrase) showUnlockFileDialog = true
+                                else if (res.needsPassphraseToImportKeys) showImportPassDialog = true
                             }
                         },
                         enabled = !status.isSyncing,
@@ -960,10 +1050,16 @@ private fun CloudSyncCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     androidx.compose.material3.TextButton(
+                        onClick = { showFilePassDialog = true },
+                        enabled = !status.isSyncing,
+                    ) {
+                        Text(if (status.isFileEncrypted) "File password ✓" else "Password-protect file")
+                    }
+                    androidx.compose.material3.TextButton(
                         onClick = { showExportPassDialog = true },
                         enabled = !status.isSyncing,
                     ) {
-                        Text("Backup encrypted keys")
+                        Text("Backup keys")
                     }
                     if (status.hasEncryptedKeysInFile) {
                         androidx.compose.material3.TextButton(
@@ -976,6 +1072,52 @@ private fun CloudSyncCard(
                 }
             }
         }
+    }
+
+    if (showFilePassDialog) {
+        PassphraseDialog(
+            title = if (status.isFileEncrypted) "Change file password" else "Password-protect sync file",
+            description = "Encrypts the entire alara-sync.json file with AES-256-GCM before uploading. Anyone sharing this file will need the same password in Alara.",
+            confirmLabel = "Save & sync",
+            secondaryLabel = if (status.isFileEncrypted) "Remove password" else null,
+            onSecondary = if (status.isFileEncrypted) {
+                {
+                    showFilePassDialog = false
+                    manager.setFilePassphrase(null)
+                    scope.launch {
+                        val res = manager.syncNow()
+                        onSnackbar(res.message)
+                    }
+                }
+            } else null,
+            onDismiss = { showFilePassDialog = false },
+            onConfirm = { pass ->
+                showFilePassDialog = false
+                manager.setFilePassphrase(pass)
+                scope.launch {
+                    val res = manager.syncNow()
+                    onSnackbar(res.message)
+                }
+            },
+        )
+    }
+
+    if (showUnlockFileDialog) {
+        PassphraseDialog(
+            title = "Unlock sync file",
+            description = "This alara-sync.json file is password-protected. Enter the password to decrypt and sync.",
+            confirmLabel = "Unlock & sync",
+            onDismiss = { showUnlockFileDialog = false },
+            onConfirm = { pass ->
+                showUnlockFileDialog = false
+                scope.launch {
+                    val res = manager.syncNow(unlockFilePassphrase = pass)
+                    onSnackbar(res.message)
+                    if (res.needsFilePassphrase) showUnlockFileDialog = true
+                    else if (res.needsPassphraseToImportKeys) showImportPassDialog = true
+                }
+            },
+        )
     }
 
     if (showExportPassDialog) {
@@ -1017,6 +1159,8 @@ private fun PassphraseDialog(
     title: String,
     description: String,
     confirmLabel: String,
+    secondaryLabel: String? = null,
+    onSecondary: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -1072,6 +1216,14 @@ private fun PassphraseDialog(
             )
 
             Spacer(Modifier.height(4.dp))
+            if (secondaryLabel != null && onSecondary != null) {
+                androidx.compose.material3.TextButton(
+                    onClick = onSecondary,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(secondaryLabel, color = scheme.error)
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

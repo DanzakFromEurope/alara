@@ -62,19 +62,27 @@ class CloudSyncManager(
     data class SyncStatus(
         val connectedUri: String? = null,
         val displayName: String? = null,
+        val providerType: SyncProviderType? = null,
+        val locationDetail: String? = null,
+        val isLocalOnly: Boolean = false,
+        val isFileEncrypted: Boolean = false,
         val autoSync: Boolean = true,
         val lastSyncEpochMs: Long? = null,
+        val lastPullEpochMs: Long? = null,
+        val lastPushEpochMs: Long? = null,
         val lastMessage: String? = null,
+        val lastError: String? = null,
         val hasEncryptedKeysInFile: Boolean = false,
         val isSyncing: Boolean = false,
     ) {
-        val isConnected: Boolean get() = !connectedUri.isNullOrBlank()
+        val isConnected: Boolean get() = providerType != null && !connectedUri.isNullOrBlank()
     }
 
     data class SyncResult(
         val success: Boolean,
         val message: String,
         val needsPassphraseToImportKeys: Boolean = false,
+        val needsFilePassphrase: Boolean = false,
     )
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -94,22 +102,57 @@ class CloudSyncManager(
         }
         val name = queryDisplayName(uri) ?: "alara-sync.json"
         prefs.edit()
+            .putString(KEY_PROVIDER, SyncProviderType.LOCAL_SAF.name)
             .putString(KEY_URI, uri.toString())
             .putString(KEY_NAME, name)
+            .remove(KEY_LAST_ERROR)
             .apply()
         _status.value = loadStatus()
         return name
     }
 
     fun disconnect() {
+        activeBackend()?.disconnect()
         prefs.edit()
+            .remove(KEY_PROVIDER)
             .remove(KEY_URI)
             .remove(KEY_NAME)
             .remove(KEY_LAST_SYNC)
+            .remove(KEY_LAST_PULL)
+            .remove(KEY_LAST_PUSH)
             .remove(KEY_LAST_MSG)
+            .remove(KEY_LAST_ERROR)
             .remove(KEY_HAS_ENC_KEYS)
+            .remove(KEY_FILE_PASSPHRASE)
             .apply()
         _status.value = loadStatus()
+    }
+
+    fun setFilePassphrase(passphrase: String?) {
+        val cleaned = passphrase?.takeIf { it.isNotBlank() }
+        prefs.edit().apply {
+            if (cleaned != null) putString(KEY_FILE_PASSPHRASE, cleaned)
+            else remove(KEY_FILE_PASSPHRASE)
+        }.apply()
+        _status.value = loadStatus()
+    }
+
+    private fun activeBackend(): SyncBackend? {
+        val uriStr = prefs.getString(KEY_URI, null)?.takeIf { it.isNotBlank() } ?: return null
+        val providerName = prefs.getString(KEY_PROVIDER, null)
+        val provider = SyncProviderType.entries.firstOrNull { it.name == providerName }
+            ?: SyncProviderType.LOCAL_SAF
+        return when (provider) {
+            SyncProviderType.LOCAL_SAF -> SafSyncBackend(
+                context = context,
+                uri = Uri.parse(uriStr),
+                displayName = prefs.getString(KEY_NAME, null) ?: "alara-sync.json",
+            )
+            SyncProviderType.GOOGLE_DRIVE,
+            SyncProviderType.ONEDRIVE,
+            SyncProviderType.WEBDAV,
+            -> null
+        }
     }
 
     fun setAutoSync(enabled: Boolean) {
@@ -126,18 +169,50 @@ class CloudSyncManager(
     suspend fun syncNow(
         exportPassphrase: String? = null,
         importPassphrase: String? = null,
+        unlockFilePassphrase: String? = null,
     ): SyncResult = withContext(Dispatchers.IO) {
-        val uriStr = prefs.getString(KEY_URI, null)
-            ?: return@withContext SyncResult(false, "No cloud sync file connected")
-        val uri = Uri.parse(uriStr)
+        val backend = activeBackend()
+            ?: return@withContext SyncResult(false, "No cloud sync provider connected")
 
         syncMutex.withLock {
             _status.value = _status.value.copy(isSyncing = true)
             try {
                 // 1. Read existing remote payload (if file is non-empty).
-                val remoteRaw = readTextFromUri(uri)
-                val remote = if (!remoteRaw.isNullOrBlank()) {
-                    runCatching { gson.fromJson(remoteRaw, CloudSyncPayload::class.java) }.getOrNull()
+                val remoteRaw = backend.readText()
+                val pullNow = System.currentTimeMillis()
+                prefs.edit().putLong(KEY_LAST_PULL, pullNow).apply()
+
+                val remotePlainJson = if (!remoteRaw.isNullOrBlank()) {
+                    val envelope = runCatching {
+                        gson.fromJson(remoteRaw, EncryptedFileEnvelope::class.java)
+                    }.getOrNull()
+                    if (envelope?.alaraEncrypted == true && envelope.blob != null) {
+                        val candidatePass = unlockFilePassphrase?.takeIf { it.isNotBlank() }
+                            ?: prefs.getString(KEY_FILE_PASSPHRASE, null)?.takeIf { it.isNotBlank() }
+                        if (candidatePass == null) {
+                            val msg = "Sync file is password-protected"
+                            prefs.edit().putString(KEY_LAST_ERROR, msg).putString(KEY_LAST_MSG, msg).apply()
+                            return@withLock finish(SyncResult(false, msg, needsFilePassphrase = true))
+                        }
+                        val decrypted = decryptAesGcm(envelope.blob, candidatePass)
+                        if (decrypted == null) {
+                            val msg = "Wrong file password"
+                            prefs.edit().putString(KEY_LAST_ERROR, msg).putString(KEY_LAST_MSG, msg).apply()
+                            return@withLock finish(SyncResult(false, msg, needsFilePassphrase = true))
+                        }
+                        if (!unlockFilePassphrase.isNullOrBlank()) {
+                            prefs.edit().putString(KEY_FILE_PASSPHRASE, unlockFilePassphrase).apply()
+                        }
+                        decrypted
+                    } else {
+                        remoteRaw
+                    }
+                } else {
+                    null
+                }
+
+                val remote = if (!remotePlainJson.isNullOrBlank()) {
+                    runCatching { gson.fromJson(remotePlainJson, CloudSyncPayload::class.java) }.getOrNull()
                 } else {
                     null
                 }
@@ -332,25 +407,45 @@ class CloudSyncManager(
                     quickActionOrders = allQuickActionOrders.takeIf { it.isNotEmpty() },
                 )
 
-                writeTextToUri(uri, gson.toJson(merged))
+                val plainJson = gson.toJson(merged)
+                val filePass = prefs.getString(KEY_FILE_PASSPHRASE, null)?.takeIf { it.isNotBlank() }
+                val wireContent = if (filePass != null) {
+                    gson.toJson(
+                        EncryptedFileEnvelope(
+                            alaraEncrypted = true,
+                            version = 1,
+                            blob = encryptAesGcm(plainJson, filePass),
+                        ),
+                    )
+                } else {
+                    plainJson
+                }
+
+                backend.writeText(wireContent)
                 val now = System.currentTimeMillis()
                 lastPullEpochMs = now
                 val localKeysCount = repository.exportApiKeysByVin().size
                 val needsPass = remoteHasKeys && decryptedKeys.isEmpty() && localKeysCount == 0
                 val msg = buildString {
                     append("Synced ${localCached.size} car(s)")
+                    if (filePass != null) append(" · encrypted")
                     if (decryptedKeys.isNotEmpty()) append(" · imported ${decryptedKeys.size} key(s)")
                     else if (!exportPassphrase.isNullOrBlank() && encryptedKeysBlob != null) append(" · keys encrypted")
                 }
                 prefs.edit()
                     .putLong(KEY_LAST_SYNC, now)
+                    .putLong(KEY_LAST_PUSH, now)
                     .putString(KEY_LAST_MSG, msg)
+                    .remove(KEY_LAST_ERROR)
                     .putBoolean(KEY_HAS_ENC_KEYS, encryptedKeysBlob != null)
                     .apply()
                 finish(SyncResult(true, msg, needsPassphraseToImportKeys = needsPass))
             } catch (e: Exception) {
                 val msg = "Sync failed: ${e.message ?: "could not access file"}"
-                prefs.edit().putString(KEY_LAST_MSG, msg).apply()
+                prefs.edit()
+                    .putString(KEY_LAST_MSG, msg)
+                    .putString(KEY_LAST_ERROR, msg)
+                    .apply()
                 finish(SyncResult(false, msg))
             }
         }
@@ -380,30 +475,31 @@ class CloudSyncManager(
         return result
     }
 
-    private fun loadStatus() = SyncStatus(
-        connectedUri = prefs.getString(KEY_URI, null),
-        displayName = prefs.getString(KEY_NAME, null),
-        autoSync = prefs.getBoolean(KEY_AUTO_SYNC, true),
-        lastSyncEpochMs = prefs.getLong(KEY_LAST_SYNC, 0L).takeIf { it > 0L },
-        lastMessage = prefs.getString(KEY_LAST_MSG, null),
-        hasEncryptedKeysInFile = prefs.getBoolean(KEY_HAS_ENC_KEYS, false),
-        isSyncing = false,
-    )
+    private fun loadStatus(): SyncStatus {
+        val backend = activeBackend()
+        return SyncStatus(
+            connectedUri = prefs.getString(KEY_URI, null),
+            displayName = backend?.displayName ?: prefs.getString(KEY_NAME, null),
+            providerType = backend?.providerType,
+            locationDetail = backend?.locationDetail,
+            isLocalOnly = backend?.isLocalOnly ?: false,
+            isFileEncrypted = !prefs.getString(KEY_FILE_PASSPHRASE, null).isNullOrBlank(),
+            autoSync = prefs.getBoolean(KEY_AUTO_SYNC, true),
+            lastSyncEpochMs = prefs.getLong(KEY_LAST_SYNC, 0L).takeIf { it > 0L },
+            lastPullEpochMs = prefs.getLong(KEY_LAST_PULL, 0L).takeIf { it > 0L },
+            lastPushEpochMs = prefs.getLong(KEY_LAST_PUSH, 0L).takeIf { it > 0L },
+            lastMessage = prefs.getString(KEY_LAST_MSG, null),
+            lastError = prefs.getString(KEY_LAST_ERROR, null),
+            hasEncryptedKeysInFile = prefs.getBoolean(KEY_HAS_ENC_KEYS, false),
+            isSyncing = false,
+        )
+    }
 
     private fun queryDisplayName(uri: Uri): String? = runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) c.getString(0) else null
         }
     }.getOrNull()
-
-    private fun readTextFromUri(uri: Uri): String? =
-        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-
-    private fun writeTextToUri(uri: Uri, content: String) {
-        context.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter(Charsets.UTF_8)?.use {
-            it.write(content)
-        } ?: error("Cannot open sync file for writing")
-    }
 
     // --- AES-256-GCM + PBKDF2WithHmacSHA256 for optional encrypted API key backup ---
 
@@ -444,6 +540,12 @@ class CloudSyncManager(
         val ciphertextB64: String,
     )
 
+    private data class EncryptedFileEnvelope(
+        val alaraEncrypted: Boolean = false,
+        val version: Int = 1,
+        val blob: EncryptedBlob? = null,
+    )
+
     private data class KeyBundleJson(val keysByVin: Map<String, String> = emptyMap())
 
     private data class CloudSyncPayload(
@@ -468,11 +570,16 @@ class CloudSyncManager(
 
     private companion object {
         const val PREFS_NAME = "cloud_sync_v1"
+        const val KEY_PROVIDER = "sync_provider"
         const val KEY_URI = "sync_uri"
         const val KEY_NAME = "sync_name"
         const val KEY_AUTO_SYNC = "auto_sync"
         const val KEY_LAST_SYNC = "last_sync_ms"
+        const val KEY_LAST_PULL = "last_pull_ms"
+        const val KEY_LAST_PUSH = "last_push_ms"
         const val KEY_LAST_MSG = "last_msg"
+        const val KEY_LAST_ERROR = "last_error"
         const val KEY_HAS_ENC_KEYS = "has_enc_keys"
+        const val KEY_FILE_PASSPHRASE = "file_passphrase"
     }
 }
