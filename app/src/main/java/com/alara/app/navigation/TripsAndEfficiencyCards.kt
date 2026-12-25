@@ -66,12 +66,31 @@ private fun matchSavedPlace(
     return places.firstOrNull { haversineMeters(it.latitude, it.longitude, lat, lon) <= 200.0 }
 }
 
-/** Short route label for a trip, e.g. "Home → Work", falling back to recorded snapshot addresses. */
+private val POSTAL_CITY_REGEX = Regex("""^\d{3}\s?\d{2}\s+(.+)$|^\d{4,5}\s+(.+)$""")
+
+/** Extracts the city/town/village from a formatted address (e.g. "Pražská 552, 294 71 Benátky nad Jizerou, Czechia" -> "Benátky nad Jizerou"). */
+private fun extractCity(address: String?): String? {
+    val raw = address?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    val parts = raw.split(",").map { it.trim() }.filter { it.isNotBlank() }
+    for (part in parts) {
+        val m = POSTAL_CITY_REGEX.matchEntire(part)
+        if (m != null) {
+            return (m.groupValues[1].ifBlank { m.groupValues[2] }).trim().takeIf { it.isNotBlank() }
+        }
+    }
+    return when {
+        parts.size >= 3 -> parts[parts.size - 2]
+        parts.size == 2 -> parts[1]
+        else -> parts.firstOrNull()
+    }
+}
+
+/** Short route label for a trip overview row: Saved Place name first, else city/town/village. */
 private fun tripRouteLabel(trip: DetectedTrip, places: List<SavedPlace>): String? {
     val from = matchSavedPlace(trip.startLat, trip.startLon, places)?.name
-        ?: trip.startAddress?.takeIf { it.isNotBlank() }
+        ?: extractCity(trip.startAddress)
     val to = matchSavedPlace(trip.endLat, trip.endLon, places)?.name
-        ?: trip.endAddress?.takeIf { it.isNotBlank() }
+        ?: extractCity(trip.endAddress)
     return when {
         from != null && to != null && from != to -> "$from → $to"
         to != null -> to
