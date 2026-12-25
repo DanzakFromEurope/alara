@@ -90,6 +90,7 @@ import com.alara.core.model.VehicleState
 import com.alara.core.model.burnsFuel
 import com.alara.core.model.chargeCurve
 import com.alara.core.model.dailyDistances
+import com.alara.core.model.detectTrips
 import com.alara.core.model.distanceSince
 import com.alara.core.model.estimatedConsumptionPer100Km
 import com.alara.core.model.refuelEvents
@@ -240,6 +241,31 @@ fun MetricsScreen(
                 return@PullToRefreshBox
             }
             val distUnit = LocalDistanceUnit.current
+            val context = LocalContext.current
+            var savedPlaces by remember { mutableStateOf<List<SavedPlace>>(emptyList()) }
+            LaunchedEffect(Unit) { savedPlaces = SavedPlacesStore.load(context) }
+
+            // Trip detection & efficiency analytics from odometer snapshots.
+            val vehicleState = cached?.state
+            val modelName = vehicleState?.name
+            val tripModelHint = remember(modelName, account?.label) {
+                listOfNotNull(modelName, account?.label?.takeIf { it.isNotBlank() }).joinToString(" ")
+            }
+            val burnsFuel = vehicleState?.burnsFuel ?: false
+            val tripCapacity = remember(tripModelHint, burnsFuel, spec.tankCapacityLitres, spec.trim, spec.engine) {
+                resolveCapacity(tripModelHint, spec.tankCapacityLitres, burnsFuel, trim = spec.trim, engine = spec.engine)
+            }
+            val isElectricHint = !burnsFuel
+            val detectedTrips = remember(history, tripCapacity, isElectricHint) {
+                history.detectTrips(
+                    capacityUnits = tripCapacity?.value,
+                    isElectricHint = isElectricHint,
+                )
+            }
+            val overallConsumption = remember(history, tripCapacity) {
+                tripCapacity?.let { history.estimatedConsumptionPer100Km(it) }
+            }
+
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(top = 6.dp, bottom = 110.dp),
@@ -286,6 +312,26 @@ fun MetricsScreen(
                         },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
+                }
+                if (detectedTrips.any { it.consumptionPer100Km != null }) {
+                    item(key = "efficiency-$vin") {
+                        EfficiencyTrendsCard(
+                            trips = detectedTrips,
+                            isElectric = isElectricHint,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                }
+                if (detectedTrips.isNotEmpty()) {
+                    item(key = "recent-trips-$vin") {
+                        RecentTripsCard(
+                            trips = detectedTrips,
+                            savedPlaces = savedPlaces,
+                            unitPrice = spec.energyPricePerUnit,
+                            overallAvgConsumption = overallConsumption,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
                 }
                 val isEvOrPhev = cached?.state?.let { v ->
                     v.charging != null ||
