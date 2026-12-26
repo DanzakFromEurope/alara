@@ -11,6 +11,15 @@ val localProps = Properties().apply {
 }
 val googleDriveClientId: String = localProps.getProperty("GOOGLE_DRIVE_CLIENT_ID", "").trim()
 val oneDriveClientId: String = localProps.getProperty("ONEDRIVE_CLIENT_ID", "").trim()
+val releaseStoreFilePath: String = localProps.getProperty("RELEASE_STORE_FILE", "").trim()
+val releaseStorePassword: String = localProps.getProperty("RELEASE_STORE_PASSWORD", "").trim()
+val releaseKeyAlias: String = localProps.getProperty("RELEASE_KEY_ALIAS", "").trim()
+val releaseKeyPassword: String = localProps.getProperty("RELEASE_KEY_PASSWORD", "").trim()
+val hasReleaseSigning: Boolean = releaseStoreFilePath.isNotEmpty() &&
+    file(releaseStoreFilePath).exists() &&
+    releaseStorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty()
 val googleOAuthScheme: String = if (googleDriveClientId.endsWith(".apps.googleusercontent.com")) {
     "com.googleusercontent.apps." + googleDriveClientId.removeSuffix(".apps.googleusercontent.com")
 } else {
@@ -30,18 +39,35 @@ android {
         applicationId = "com.alara.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 9
-        versionName = "0.6.0 ($gitShortSha)"
+        versionCode = 10
+        versionName = "1.0.0"
         buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"$googleDriveClientId\"")
         buildConfigField("String", "GOOGLE_OAUTH_SCHEME", "\"$googleOAuthScheme\"")
         buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"$oneDriveClientId\"")
         manifestPlaceholders["googleOAuthScheme"] = googleOAuthScheme
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFilePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            versionNameSuffix = " ($gitShortSha)"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

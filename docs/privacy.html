@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Alara</title>
+  <style>
+    :root {
+      --bg: #0f1210;
+      --card: #171c19;
+      --text: #eef2ef;
+      --muted: #a6b2aa;
+      --accent: #78faae;
+      --border: #2a332d;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8f7;
+        --card: #ffffff;
+        --text: #141a16;
+        --muted: #526058;
+        --accent: #0e6f3f;
+        --border: #dce3df;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 32px 16px 64px;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 32px 28px;
+    }
+    h1 { margin-top: 0; font-size: 1.9rem; }
+    h2 { margin-top: 28px; font-size: 1.2rem; color: var(--accent); }
+    p, li { color: var(--text); }
+    .meta { color: var(--muted); font-size: 0.92rem; margin-bottom: 24px; }
+    a { color: var(--accent); }
+    code {
+      background: rgba(127, 127, 127, 0.14);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 0.9em;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Privacy Policy — Alara</h1>
+    <p class="meta">Effective date: December 26, 2026 · Contact: <a href="mailto:daniel@hozak.cz">daniel@hozak.cz</a></p>
+
+    <p>
+      <strong>Alara</strong> is an independent, open-source Android companion app for vehicles connected
+      to the official Škoda Connect Public API. Alara is not affiliated with, endorsed by, or sponsored
+      by Škoda Auto a.s.
+    </p>
+
+    <h2>1. No Central Server, No Tracking, No Ads</h2>
+    <p>
+      Alara has <strong>no developer-operated backend server</strong>. The developer does not collect,
+      receive, store, sell, or share your personal data, vehicle telemetry, location history, or API keys.
+      Alara contains no advertising SDKs, no analytics trackers, and no crash-reporting telemetry.
+    </p>
+
+    <h2>2. Data Stored Locally on Your Device</h2>
+    <ul>
+      <li><strong>Škoda API keys:</strong> Stored locally using Android Keystore-backed encrypted storage (<code>EncryptedSharedPreferences</code>) and sent only to the official Škoda Public API (<code>https://public.api.connect.skoda-auto.cz/</code>).</li>
+      <li><strong>Vehicle status, trip &amp; charging history, service logs, and preferences:</strong> Stored locally on your device so charts, efficiency metrics, widgets, and smart alerts work offline.</li>
+    </ul>
+
+    <h2>3. Optional Cloud Sync &amp; Car Sharing</h2>
+    <p>
+      Cloud sync is completely optional and disabled by default. If you choose to connect a cloud provider,
+      Alara communicates directly from your device to your chosen provider:
+    </p>
+    <ul>
+      <li><strong>Google Drive:</strong> Uses the narrow <code>drive.file</code> OAuth 2.0 scope to read and write only Alara's own sync files inside <code>Alara/</code> (or a shared file you explicitly link). Alara cannot see or access any other files in your Google Drive.</li>
+      <li><strong>Microsoft OneDrive:</strong> Uses OAuth 2.0 PKCE with Microsoft Graph (<code>Files.ReadWrite</code>) to sync <code>Alara/alara-sync.json</code>, your selective share files, and files explicitly shared with you.</li>
+      <li><strong>WebDAV / Local File:</strong> Reads and writes only the folder or file URL you explicitly configure.</li>
+      <li><strong>Encryption:</strong> You may optionally password-protect your sync file (AES-256-GCM). API keys are never exported unless you explicitly create an encrypted key backup or Full-control share with a passphrase.</li>
+    </ul>
+
+    <h2>4. Third-Party Services Contacted Directly by the App</h2>
+    <ul>
+      <li><strong>Škoda Connect Public API:</strong> Fetches your vehicle status and executes remote commands you initiate (using your own API key).</li>
+      <li><strong>Open-Meteo (<code>api.open-meteo.com</code>):</strong> Queried with your vehicle's approximate parked coordinates solely to display local outside temperature alongside vehicle status. No account or device identifier is sent.</li>
+      <li><strong>OpenStreetMap / Map Tiles:</strong> Used by the Map screen to display your vehicle's parking location.</li>
+    </ul>
+
+    <h2>5. Permissions</h2>
+    <ul>
+      <li><code>INTERNET</code> &amp; <code>ACCESS_NETWORK_STATE</code>: Required to communicate with the Škoda API, map tiles, weather, and optional cloud sync.</li>
+      <li><code>POST_NOTIFICATIONS</code>: Optional, used only if you enable smart alerts (unlocked car reminder, charging complete, or low battery/fuel alert).</li>
+    </ul>
+
+    <h2>6. Deleting Your Data</h2>
+    <p>
+      Because all data is stored under your direct control, you can delete it at any time by clearing
+      Alara's app storage or uninstalling the app, and (if you enabled Cloud Sync) deleting the
+      <code>Alara/</code> folder in your Google Drive, OneDrive, or WebDAV storage. You can also revoke
+      Alara's OAuth access at any time from your Google Account or Microsoft Account security settings.
+    </p>
+
+    <h2>7. Contact</h2>
+    <p>
+      Questions about this Privacy Policy? Email <a href="mailto:daniel@hozak.cz">daniel@hozak.cz</a>.
+    </p>
+  </main>
+</body>
+</html>
