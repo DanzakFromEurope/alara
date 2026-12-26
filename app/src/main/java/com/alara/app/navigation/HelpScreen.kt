@@ -65,16 +65,17 @@ private data class HelpTopic(
 private val HELP_TOPICS = listOf(
     HelpTopic(
         id = "cloud_sync",
-        title = "Cloud Sync & Family Sharing",
-        subtitle = "Google Drive, OneDrive, WebDAV & password protection",
-        keywords = "cloud sync google drive onedrive webdav share family password encrypt backup",
+        title = "Cloud Sync & Selective Car Sharing",
+        subtitle = "Google Drive, OneDrive, WebDAV, View-only & multi-cloud",
+        keywords = "cloud sync google drive onedrive webdav share family password encrypt backup view only read only selective garage linked",
         steps = listOf(
-            "Connect Google Drive, OneDrive, or WebDAV in Settings → Cloud sync. Alara stores everything in a visible Alara/alara-sync.json file.",
-            "OneDrive family sharing: Share the Alara folder with Edit access. On the other phone, open OneDrive → Shared → tap 'Add shortcut to My files', then connect OneDrive in Alara.",
-            "Google Drive family sharing: Share alara-sync.json with Edit access, copy the share link, and on the other phone tap 'Use shared Drive link' in Settings → Cloud sync.",
-            "Optional security: Tap 'Password-protect file' to encrypt the entire file with AES-256-GCM, or 'Backup keys' to share Škoda API keys encrypted with a passphrase (without keys, the other phone runs in read-only viewer mode).",
+            "Connect Google Drive, OneDrive, or WebDAV in Settings → Cloud sync. Alara stores your own garage in a visible Alara/alara-sync.json file.",
+            "Share specific cars (owner): Tap the Share icon on any car you manually added in Garage (or Settings → Cloud sync → Share selected cars). Choose View only (no API keys, owner-enforced) or Full control (API keys encrypted with a passphrase). Alara publishes a dedicated Alara/alara-share-<name>.json file and keeps it updated automatically.",
+            "Receive shared cars from anyone (multi-cloud): Open Settings → Cloud sync → Shared cars from others → + Add. You can link multiple files from different people across OneDrive (auto-discovered from Shared with me), Google Drive (paste share link), or WebDAV — completely separate from your own cloud backup.",
+            "Shared cars are clearly marked in Garage as 'Shared car · View only' or 'Shared car · Full control' and cannot be re-shared. On View-only cars, all remote controls are hidden.",
+            "Optional security: Tap 'Password-protect file' to encrypt your entire sync file with AES-256-GCM.",
         ),
-        tip = "Computed stats (CO₂, trips, efficiency) are rebuilt automatically from raw history, keeping the sync file tiny (~150–400 KB/year).",
+        tip = "Computed stats (CO₂, trips, efficiency) are rebuilt automatically from raw history, keeping sync files tiny (~150–400 KB/year).",
     ),
     HelpTopic(
         id = "battery_bg",

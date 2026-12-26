@@ -1630,17 +1630,19 @@ private fun CloudSyncCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreateOutgoingShareSheet(
+internal fun CreateOutgoingShareSheet(
     manager: com.alara.app.sync.CloudSyncManager,
     onDismiss: () -> Unit,
     onCreated: (String) -> Unit,
+    initialSelectedVins: Set<String> = emptySet(),
+    initialLabel: String = "",
 ) {
     val scheme = MaterialTheme.colorScheme
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var cars by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var selectedVins by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var label by remember { mutableStateOf("") }
+    var selectedVins by remember { mutableStateOf(initialSelectedVins) }
+    var label by remember { mutableStateOf(initialLabel) }
     var readOnly by remember { mutableStateOf(true) }
     var keyPassphrase by remember { mutableStateOf("") }
     var filePassphrase by remember { mutableStateOf("") }
@@ -1648,9 +1650,11 @@ private fun CreateOutgoingShareSheet(
 
     LaunchedEffect(Unit) {
         cars = manager.availableCarsForSharing()
-        if (cars.size == 1) {
+        val allowed = cars.map { it.first }.toSet()
+        selectedVins = selectedVins.intersect(allowed)
+        if (selectedVins.isEmpty() && cars.size == 1) {
             selectedVins = setOf(cars.first().first)
-            label = cars.first().second
+            if (label.isBlank()) label = cars.first().second
         }
     }
 

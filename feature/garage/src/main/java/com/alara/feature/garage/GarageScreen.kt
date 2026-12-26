@@ -62,6 +62,8 @@ fun GarageScreen(
     imageLoader: ImageLoader,
     onAddAccount: () -> Unit,
     onVehicleClick: (String) -> Unit,
+    linkedSharedVins: Set<String> = emptySet(),
+    onShareAccount: ((Account) -> Unit)? = null,
 ) {
     val state = viewModel.state
     val listState = rememberLazyListState()
@@ -111,6 +113,9 @@ fun GarageScreen(
                         val accountVehicles = state.vehicles
                             .filter { it.accountId == account.id }
                             .map { it.withCachedFallback() }
+                        val isCloudViewOnly = account.id.startsWith("cloud_") || account.label.endsWith(" (Cloud)")
+                        val isLinkedShared = account.vehicleVins.any { it in linkedSharedVins }
+                        val canShare = !isCloudViewOnly && !isLinkedShared && account.vehicleVins.isNotEmpty() && onShareAccount != null
                         item(key = "account-${account.id}") {
                             AccountCard(
                                 account = account,
@@ -119,6 +124,10 @@ fun GarageScreen(
                                 onVehicleClick = onVehicleClick,
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 lastVehicleVin = viewModel.lastVehicleVin,
+                                isSharedFullControl = !isCloudViewOnly && isLinkedShared,
+                                onShare = if (canShare) {
+                                    { onShareAccount?.invoke(account) }
+                                } else null,
                                 onEditLabel = { renamingAccount = account },
                             )
                         }

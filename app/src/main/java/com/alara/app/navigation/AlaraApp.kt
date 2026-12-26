@@ -27,12 +27,16 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Garage
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Settings
+import android.widget.Toast
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -191,12 +195,82 @@ fun AlaraApp(
                 modifier = Modifier.fillMaxSize(),
             ) {
             composable(ROUTE_GARAGE) {
+                val context = LocalContext.current
+                val syncStatus by container.cloudSyncManager.status.collectAsState()
+                val linkedSources by container.cloudSyncManager.linkedSources.collectAsState()
+                val linkedSharedVins = remember(linkedSources) {
+                    linkedSources.flatMap { it.syncedVins }.toSet()
+                }
+                var sharingAccount by remember { mutableStateOf<com.alara.core.model.Account?>(null) }
+                var showConnectCloudDialog by remember { mutableStateOf(false) }
+
                 GarageScreen(
                     viewModel = viewModel(factory = GarageViewModelFactory(container.vehicleRepository)),
                     imageLoader = container.imageLoader,
                     onAddAccount = { navController.navigate(ROUTE_ONBOARDING) },
                     onVehicleClick = { vin -> navController.navigate("vehicle/$vin") },
+                    linkedSharedVins = linkedSharedVins,
+                    onShareAccount = { account ->
+                        val canPublish = syncStatus.isConnected &&
+                            syncStatus.providerType != com.alara.app.sync.SyncProviderType.LOCAL_SAF
+                        if (canPublish) {
+                            sharingAccount = account
+                        } else {
+                            showConnectCloudDialog = true
+                        }
+                    },
                 )
+
+                sharingAccount?.let { account ->
+                    CreateOutgoingShareSheet(
+                        manager = container.cloudSyncManager,
+                        initialSelectedVins = account.vehicleVins.toSet(),
+                        initialLabel = account.label,
+                        onDismiss = { sharingAccount = null },
+                        onCreated = { msg ->
+                            sharingAccount = null
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        },
+                    )
+                }
+
+                if (showConnectCloudDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showConnectCloudDialog = false },
+                        shape = RoundedCornerShape(24.dp),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        icon = {
+                            Icon(
+                                AppIcons.CloudSync,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        title = { Text("Connect cloud sync first") },
+                        text = {
+                            Text(
+                                "To share a car with family or friends, connect Google Drive, OneDrive, or WebDAV in Settings → Cloud sync first.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showConnectCloudDialog = false
+                                    navigateTab(ROUTE_SETTINGS)
+                                },
+                            ) {
+                                Text("Open Settings")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showConnectCloudDialog = false }) {
+                                Text("Cancel")
+                            }
+                        },
+                    )
+                }
             }
             composable(ROUTE_SETTINGS) {
                 SettingsScreen(

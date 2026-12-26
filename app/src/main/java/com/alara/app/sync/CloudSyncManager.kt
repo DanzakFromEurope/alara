@@ -398,21 +398,24 @@ class CloudSyncManager(
         return SyncResult(false, message, needsFilePassphrase = needsFilePass)
     }
 
-    /** Returns all local cars (VIN -> display label) available to include in an outgoing share. */
+    /**
+     * Returns only cars manually added by this user (has a local API key and did NOT come
+     * from another owner's LinkedSyncSource). Shared-with-me cars (both view-only and
+     * full-control) are never offered for re-sharing.
+     */
     suspend fun availableCarsForSharing(): List<Pair<String, String>> = withContext(Dispatchers.IO) {
         val accounts = repository.accounts.first()
         val cached = repository.allCachedVehicles()
+        val linkedVins = LinkedSyncStore.loadAll(context).flatMap { it.syncedVins }.toSet()
         val map = LinkedHashMap<String, String>()
         accounts.forEach { acc ->
-            acc.vehicleVins.forEach { vin ->
-                if (!acc.label.endsWith(" (Cloud)")) {
-                    map[vin] = acc.label.ifBlank { cached[vin]?.state?.name ?: vin }
+            val isCloudOnly = acc.id.startsWith("cloud_") || acc.label.endsWith(" (Cloud)")
+            if (!isCloudOnly && repository.hasApiKey(acc.id)) {
+                acc.vehicleVins.forEach { vin ->
+                    if (vin !in linkedVins) {
+                        map[vin] = acc.label.ifBlank { cached[vin]?.state?.name ?: vin }
+                    }
                 }
-            }
-        }
-        cached.forEach { (vin, cv) ->
-            if (vin !in map) {
-                map[vin] = cv.state.name ?: vin
             }
         }
         map.entries.map { it.key to it.value }

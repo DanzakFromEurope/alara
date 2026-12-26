@@ -67,6 +67,7 @@ object AppIcons {
     val Star: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_star)
     val StarBorder: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_star_border)
     val ContentCopy: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_copy)
+    val Share: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_share)
     val OpenInNew: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_open_in_new)
     val Visibility: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_visibility)
     val VisibilityOff: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_visibility_off)

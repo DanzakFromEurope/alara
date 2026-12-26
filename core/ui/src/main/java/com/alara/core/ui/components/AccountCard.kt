@@ -40,6 +40,8 @@ fun AccountCard(
     onVehicleClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     lastVehicleVin: String? = null,
+    isSharedFullControl: Boolean = false,
+    onShare: (() -> Unit)? = null,
     onEditLabel: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -70,17 +72,28 @@ fun AccountCard(
                 }
             }
             Hairline()
-            AccountFooter(account, onEditLabel)
+            AccountFooter(
+                account = account,
+                isSharedFullControl = isSharedFullControl,
+                onShare = onShare,
+                onEditLabel = onEditLabel,
+            )
         }
     }
 }
 
-/** Key expiry plus the rename affordance — the account's own metadata, inside the card. */
+/** Key expiry plus share/rename affordances — the account's own metadata, inside the card. */
 @Composable
-private fun AccountFooter(account: Account, onEditLabel: (() -> Unit)?) {
+private fun AccountFooter(
+    account: Account,
+    isSharedFullControl: Boolean,
+    onShare: (() -> Unit)?,
+    onEditLabel: (() -> Unit)?,
+) {
     val scheme = MaterialTheme.colorScheme
     val expiry = account.keyExpiresAtEpochMs
     val expiringSoon = expiry != null && expiry - System.currentTimeMillis() < EXPIRING_SOON_MS
+    val isCloudViewOnly = account.id.startsWith("cloud_") || account.label.endsWith(" (Cloud)")
 
     Row(
         modifier = Modifier
@@ -88,7 +101,39 @@ private fun AccountFooter(account: Account, onEditLabel: (() -> Unit)?) {
             .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (expiry != null) {
+        if (isCloudViewOnly) {
+            Icon(
+                imageVector = AppIcons.CloudSync,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = scheme.primary,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "Shared car · View only",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        } else if (isSharedFullControl) {
+            Icon(
+                imageVector = AppIcons.CloudSync,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = scheme.primary,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "Shared car · Full control",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        } else if (expiry != null) {
             Icon(
                 imageVector = AppIcons.Key,
                 contentDescription = null,
@@ -105,24 +150,18 @@ private fun AccountFooter(account: Account, onEditLabel: (() -> Unit)?) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-        } else if (account.id.startsWith("cloud_") || account.label.endsWith(" (Cloud)")) {
-            Icon(
-                imageVector = AppIcons.CloudSync,
-                contentDescription = null,
-                modifier = Modifier.size(13.dp),
-                tint = scheme.primary,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = "Shared car · View only",
-                style = MaterialTheme.typography.labelSmall,
-                color = scheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
         } else {
             Spacer(Modifier.weight(1f))
+        }
+        if (onShare != null) {
+            IconButton(onClick = onShare, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    AppIcons.Share,
+                    contentDescription = "Share car",
+                    modifier = Modifier.size(15.dp),
+                    tint = scheme.onSurfaceVariant,
+                )
+            }
         }
         if (onEditLabel != null) {
             IconButton(onClick = onEditLabel, modifier = Modifier.size(32.dp)) {
