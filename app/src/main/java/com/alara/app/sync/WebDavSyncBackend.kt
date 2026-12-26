@@ -114,6 +114,19 @@ class WebDavSyncBackend(
         }
     }
 
+    /** Writes a sibling `.json` file in the same folder as the primary WebDAV sync URL. */
+    suspend fun writeSiblingFile(fileName: String, content: String) = withContext(Dispatchers.IO) {
+        val base = configuredUrl() ?: error("WebDAV URL not configured")
+        val folderUrl = base.substringBeforeLast('/')
+        val targetUrl = "$folderUrl/$fileName"
+        writeUrl(
+            url = targetUrl,
+            username = prefs.getString(KEY_USERNAME, "").orEmpty(),
+            password = prefs.getString(KEY_PASSWORD, "").orEmpty(),
+            content = content,
+        )
+    }
+
     private fun configuredUrl(): String? = prefs.getString(KEY_URL, null)?.takeIf { it.isNotBlank() }
 
     private fun openConnection(url: String, method: String): HttpURLConnection =

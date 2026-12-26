@@ -105,6 +105,22 @@ private fun AccountFooter(account: Account, onEditLabel: (() -> Unit)?) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+        } else if (account.id.startsWith("cloud_") || account.label.endsWith(" (Cloud)")) {
+            Icon(
+                imageVector = AppIcons.CloudSync,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = scheme.primary,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "Shared car · View only",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
         } else {
             Spacer(Modifier.weight(1f))
         }

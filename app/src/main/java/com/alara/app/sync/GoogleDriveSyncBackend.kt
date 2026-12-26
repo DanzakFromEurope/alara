@@ -83,6 +83,59 @@ class GoogleDriveSyncBackend(
         Unit
     }
 
+    /**
+     * Creates or updates a named JSON file inside the visible `Alara` folder (used for
+     * owner-created selective car shares). Returns the Google Drive file ID so the share link stays stable.
+     */
+    suspend fun writeNamedFileInAlaraFolder(
+        fileName: String,
+        existingFileId: String?,
+        content: String,
+    ): String = withContext(Dispatchers.IO) {
+        val token = ensureAccessToken()
+        if (!existingFileId.isNullOrBlank()) {
+            try {
+                httpRequest(
+                    method = "PATCH",
+                    url = "$DRIVE_UPLOAD_API/files/$existingFileId?uploadType=media",
+                    bearerToken = token,
+                    contentType = "application/json; charset=UTF-8",
+                    body = content,
+                )
+                return@withContext existingFileId
+            } catch (e: HttpException) {
+                if (e.code != 404) throw e
+            }
+        }
+        val folderId = findOrCreateAlaraFolder(token)
+        val boundary = "alara_share_boundary_${System.currentTimeMillis()}"
+        val metadata = gson.toJson(
+            mapOf(
+                "name" to fileName,
+                "mimeType" to "application/json",
+                "parents" to listOf(folderId),
+            ),
+        )
+        val multipartBody = buildString {
+            append("--$boundary\r\n")
+            append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+            append(metadata)
+            append("\r\n--$boundary\r\n")
+            append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+            append(content)
+            append("\r\n--$boundary--")
+        }
+        val createdJson = httpRequest(
+            method = "POST",
+            url = "$DRIVE_UPLOAD_API/files?uploadType=multipart&fields=id",
+            bearerToken = token,
+            contentType = "multipart/related; boundary=$boundary",
+            body = multipartBody,
+        )
+        gson.fromJson(createdJson, DriveFileRef::class.java)?.id
+            ?: error("Could not create $fileName in Google Drive")
+    }
+
     /** Launches the system browser for Google OAuth 2.0 PKCE authorization. */
     fun startAuth(activityContext: Context): Result<Unit> = runCatching {
         val clientId = BuildConfig.GOOGLE_DRIVE_CLIENT_ID

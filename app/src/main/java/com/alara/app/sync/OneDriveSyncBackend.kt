@@ -193,6 +193,20 @@ class OneDriveSyncBackend(
         Unit
     }
 
+    /** Creates or updates a named JSON file inside the visible `Alara` folder in OneDrive. */
+    suspend fun writeNamedFileInAlaraFolder(fileName: String, content: String) = withContext(Dispatchers.IO) {
+        val token = ensureAccessToken()
+        val url = "https://graph.microsoft.com/v1.0/me/drive/root:/$FOLDER_NAME/$fileName:/content"
+        httpRequest(
+            method = "PUT",
+            url = url,
+            bearerToken = token,
+            contentType = "application/json; charset=UTF-8",
+            body = content,
+        )
+        Unit
+    }
+
     private fun resolveLinkedContentUrl(remoteRef: String): String {
         val trimmed = remoteRef.trim()
         if (trimmed.startsWith("remote://")) {

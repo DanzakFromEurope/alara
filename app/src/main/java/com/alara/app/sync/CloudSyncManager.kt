@@ -107,6 +107,9 @@ class CloudSyncManager(
     private val _linkedSources = MutableStateFlow(LinkedSyncStore.loadAll(context))
     val linkedSources: StateFlow<List<LinkedSyncSource>> = _linkedSources.asStateFlow()
 
+    private val _outgoingShares = MutableStateFlow(OutgoingShareStore.loadAll(context))
+    val outgoingShares: StateFlow<List<OutgoingShare>> = _outgoingShares.asStateFlow()
+
     fun connectUri(uri: Uri): String {
         runCatching {
             context.contentResolver.takePersistableUriPermission(
@@ -393,6 +396,169 @@ class CloudSyncManager(
     ): SyncResult {
         _linkedSources.value = LinkedSyncStore.upsert(context, source.copy(lastError = message))
         return SyncResult(false, message, needsFilePassphrase = needsFilePass)
+    }
+
+    /** Returns all local cars (VIN -> display label) available to include in an outgoing share. */
+    suspend fun availableCarsForSharing(): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val accounts = repository.accounts.first()
+        val cached = repository.allCachedVehicles()
+        val map = LinkedHashMap<String, String>()
+        accounts.forEach { acc ->
+            acc.vehicleVins.forEach { vin ->
+                if (!acc.label.endsWith(" (Cloud)")) {
+                    map[vin] = acc.label.ifBlank { cached[vin]?.state?.name ?: vin }
+                }
+            }
+        }
+        cached.forEach { (vin, cv) ->
+            if (vin !in map) {
+                map[vin] = cv.state.name ?: vin
+            }
+        }
+        map.entries.map { it.key to it.value }
+    }
+
+    suspend fun createOutgoingShare(
+        label: String,
+        vins: List<String>,
+        readOnly: Boolean,
+        keyPassphrase: String? = null,
+        filePassphrase: String? = null,
+    ): SyncResult {
+        val cleanLabel = label.trim().ifBlank { "Shared cars" }
+        if (vins.isEmpty()) return SyncResult(false, "Select at least one car to share")
+        val slug = cleanLabel.lowercase()
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+            .ifBlank { "cars" }
+        val fileName = "alara-share-$slug.json"
+        val share = OutgoingShare(
+            id = "share_${System.currentTimeMillis()}",
+            label = cleanLabel,
+            fileName = fileName,
+            vins = vins.distinct(),
+            readOnly = readOnly,
+            filePassphrase = filePassphrase?.takeIf { it.isNotBlank() },
+            keyPassphrase = if (readOnly) null else keyPassphrase?.takeIf { it.isNotBlank() },
+        )
+        _outgoingShares.value = OutgoingShareStore.upsert(context, share)
+        return syncOutgoingShare(share.id)
+    }
+
+    fun removeOutgoingShare(id: String) {
+        _outgoingShares.value = OutgoingShareStore.remove(context, id)
+    }
+
+    suspend fun syncOutgoingShare(id: String): SyncResult = withContext(Dispatchers.IO) {
+        val share = OutgoingShareStore.loadAll(context).firstOrNull { it.id == id }
+            ?: return@withContext SyncResult(false, "Outgoing share not found")
+        val provider = _status.value.providerType
+            ?: return@withContext updateOutgoingError(share, "Connect Google Drive, OneDrive, or WebDAV first")
+
+        try {
+            val selectedVins = share.vins.toSet()
+            val cached = repository.allCachedVehicles().filterKeys { it in selectedVins }
+            val history = repository.allHistorySnapshot().filterKeys { it in selectedVins }
+            val specs = repository.allSpecs().filterKeys { it in selectedVins }
+            val accounts = repository.accounts.first()
+            val labels = LinkedHashMap<String, String>()
+            accounts.forEach { acc ->
+                acc.vehicleVins.filter { it in selectedVins }.forEach { vin ->
+                    if (acc.label.isNotBlank() && !acc.label.endsWith("(Cloud)")) {
+                        labels[vin] = acc.label
+                    }
+                }
+            }
+            val costs = LinkedHashMap<String, Map<String, SessionCostEntry>>()
+            selectedVins.forEach { vin ->
+                val map = SessionCostStore.loadForVin(context, vin)
+                if (map.isNotEmpty()) costs[vin] = map
+            }
+
+            val encryptedKeysBlob = if (!share.readOnly && !share.keyPassphrase.isNullOrBlank()) {
+                val keys = repository.exportApiKeysByVin().filterKeys { it in selectedVins }
+                if (keys.isNotEmpty()) {
+                    encryptAesGcm(gson.toJson(KeyBundleJson(keys)), share.keyPassphrase)
+                } else null
+            } else {
+                null
+            }
+
+            val payload = CloudSyncPayload(
+                schemaVersion = 2,
+                updatedAtEpochMs = System.currentTimeMillis(),
+                shareReadOnly = share.readOnly,
+                cachedVehicles = cached,
+                history = history,
+                specs = specs,
+                sessionCosts = costs,
+                labelsByVin = labels,
+                encryptedKeys = encryptedKeysBlob,
+                homeCurrencyCode = settingsStore.homeCurrency.first().code,
+                distanceUnitName = settingsStore.distanceUnit.first().name,
+            )
+            val plainJson = gson.toJson(payload)
+            val wireContent = if (!share.filePassphrase.isNullOrBlank()) {
+                gson.toJson(
+                    EncryptedFileEnvelope(
+                        alaraEncrypted = true,
+                        version = 1,
+                        blob = encryptAesGcm(plainJson, share.filePassphrase),
+                    ),
+                )
+            } else {
+                plainJson
+            }
+
+            var newDriveId = share.driveFileId
+            when (provider) {
+                SyncProviderType.GOOGLE_DRIVE -> {
+                    newDriveId = googleDriveBackend.writeNamedFileInAlaraFolder(
+                        fileName = share.fileName,
+                        existingFileId = share.driveFileId,
+                        content = wireContent,
+                    )
+                }
+                SyncProviderType.ONEDRIVE -> {
+                    oneDriveBackend.writeNamedFileInAlaraFolder(share.fileName, wireContent)
+                }
+                SyncProviderType.WEBDAV -> {
+                    webDavBackend.writeSiblingFile(share.fileName, wireContent)
+                }
+                SyncProviderType.LOCAL_SAF -> {
+                    return@withContext updateOutgoingError(
+                        share,
+                        "Connect Google Drive, OneDrive, or WebDAV to publish shared car exports",
+                    )
+                }
+            }
+
+            val updated = share.copy(
+                driveFileId = newDriveId,
+                lastSyncEpochMs = System.currentTimeMillis(),
+                lastError = null,
+            )
+            _outgoingShares.value = OutgoingShareStore.upsert(context, updated)
+            SyncResult(
+                true,
+                "Updated Alara/${share.fileName} (${selectedVins.size} car(s), ${if (share.readOnly) "View only" else "Full control"})",
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            updateOutgoingError(share, "Export failed: ${e.message ?: "could not upload"}")
+        }
+    }
+
+    suspend fun syncAllOutgoingShares() {
+        OutgoingShareStore.loadAll(context).forEach { share ->
+            syncOutgoingShare(share.id)
+        }
+    }
+
+    private fun updateOutgoingError(share: OutgoingShare, message: String): SyncResult {
+        _outgoingShares.value = OutgoingShareStore.upsert(context, share.copy(lastError = message))
+        return SyncResult(false, message)
     }
 
     private fun activeBackend(): SyncBackend? {
@@ -744,6 +910,9 @@ class CloudSyncManager(
         val current = _status.value
         if (!current.isConnected || !current.autoSync) return
         syncNow()
+        if (_outgoingShares.value.isNotEmpty()) {
+            syncAllOutgoingShares()
+        }
     }
 
     private fun finish(result: SyncResult): SyncResult {

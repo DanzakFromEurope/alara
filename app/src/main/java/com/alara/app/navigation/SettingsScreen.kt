@@ -914,6 +914,7 @@ private fun CloudSyncCard(
     }
     val status by manager.status.collectAsState()
     val linkedSources by manager.linkedSources.collectAsState()
+    val outgoingShares by manager.outgoingShares.collectAsState()
     var showExportPassDialog by remember { mutableStateOf(false) }
     var showImportPassDialog by remember { mutableStateOf(false) }
     var showFilePassDialog by remember { mutableStateOf(false) }
@@ -921,6 +922,7 @@ private fun CloudSyncCard(
     var showWebDavDialog by remember { mutableStateOf(false) }
     var showSharedDriveDialog by remember { mutableStateOf(false) }
     var showAddLinkedSheet by remember { mutableStateOf(false) }
+    var showCreateShareSheet by remember { mutableStateOf(false) }
     var unlockLinkedId by remember { mutableStateOf<String?>(null) }
     var importKeysLinkedId by remember { mutableStateOf<String?>(null) }
 
@@ -1214,6 +1216,114 @@ private fun CloudSyncCard(
                 }
             }
 
+            // Owner-created selective car shares (Alara/alara-share-<name>.json)
+            if (status.isConnected && status.providerType != com.alara.app.sync.SyncProviderType.LOCAL_SAF) {
+                Spacer(Modifier.height(14.dp))
+                Hairline()
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Share selected cars",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Publish specific cars as View-only or Full-control files in your cloud",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.TextButton(onClick = { showCreateShareSheet = true }) {
+                        Text("+ Share")
+                    }
+                }
+                if (outgoingShares.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        outgoingShares.forEach { share ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = scheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            share.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (share.readOnly) scheme.secondaryContainer else scheme.primaryContainer,
+                                        ) {
+                                            Text(
+                                                if (share.readOnly) "View only" else "Full control",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (share.readOnly) scheme.onSecondaryContainer else scheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        "Alara/${share.fileName} · ${share.vins.size} car(s)" +
+                                            (share.lastSyncEpochMs?.let {
+                                                " · ${com.alara.core.common.formatEpochMs(it, "d MMM HH:mm")}"
+                                            } ?: ""),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                    if (!share.lastError.isNullOrBlank()) {
+                                        Text(
+                                            share.lastError,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = scheme.error,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        androidx.compose.material3.TextButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    val res = manager.syncOutgoingShare(share.id)
+                                                    onSnackbar(res.message)
+                                                }
+                                            },
+                                        ) {
+                                            Text("Update")
+                                        }
+                                        androidx.compose.material3.TextButton(
+                                            onClick = {
+                                                manager.removeOutgoingShare(share.id)
+                                                onSnackbar("Stopped updating ${share.fileName}")
+                                            },
+                                        ) {
+                                            Text("Remove", color = scheme.error)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Linked / Shared car files from other owners (multi-cloud, owner-enforced read-only)
             Spacer(Modifier.height(14.dp))
             Hairline()
@@ -1341,6 +1451,17 @@ private fun CloudSyncCard(
                 }
             }
         }
+    }
+
+    if (showCreateShareSheet) {
+        CreateOutgoingShareSheet(
+            manager = manager,
+            onDismiss = { showCreateShareSheet = false },
+            onCreated = { msg ->
+                showCreateShareSheet = false
+                onSnackbar(msg)
+            },
+        )
     }
 
     if (showAddLinkedSheet) {
@@ -1504,6 +1625,191 @@ private fun CloudSyncCard(
                 }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CreateOutgoingShareSheet(
+    manager: com.alara.app.sync.CloudSyncManager,
+    onDismiss: () -> Unit,
+    onCreated: (String) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var cars by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var selectedVins by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var label by remember { mutableStateOf("") }
+    var readOnly by remember { mutableStateOf(true) }
+    var keyPassphrase by remember { mutableStateOf("") }
+    var filePassphrase by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        cars = manager.availableCarsForSharing()
+        if (cars.size == 1) {
+            selectedVins = setOf(cars.first().first)
+            label = cars.first().second
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = scheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Share selected cars",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Hairline()
+            Text(
+                "Creates a dedicated file inside Alara/ on your connected cloud and keeps it updated automatically. Share that file in Google Drive or OneDrive with the recipient.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+
+            Text("Select cars to include", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+            cars.forEach { (vin, name) ->
+                val checked = vin in selectedVins
+                Surface(
+                    onClick = {
+                        selectedVins = if (checked) selectedVins - vin else selectedVins + vin
+                        if (label.isBlank() && !checked) label = name
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (checked) scheme.primaryContainer else scheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, if (checked) scheme.primary else scheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (checked) "✓  $name" else name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = if (checked) scheme.onPrimaryContainer else scheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            com.alara.core.ui.components.AppOutlinedTextField(
+                value = label,
+                onValueChange = { label = it },
+                label = { Text("Share name (e.g. Octavia for Mom)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Text("Recipient permissions (owner-enforced)", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    onClick = { readOnly = true },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (readOnly) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        "View only",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (readOnly) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                }
+                Surface(
+                    onClick = { readOnly = false },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (!readOnly) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        "Full control",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (!readOnly) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                }
+            }
+            Text(
+                if (readOnly) {
+                    "No API keys are included — recipient can view status, location, trips & metrics only."
+                } else {
+                    "Selected car API keys will be AES-256-GCM encrypted with the passphrase below."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+
+            if (!readOnly) {
+                com.alara.core.ui.components.AppOutlinedTextField(
+                    value = keyPassphrase,
+                    onValueChange = { keyPassphrase = it },
+                    label = { Text("API keys passphrase (min 4 chars)") },
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            com.alara.core.ui.components.AppOutlinedTextField(
+                value = filePassphrase,
+                onValueChange = { filePassphrase = it },
+                label = { Text("Optional file password (encrypt whole file)") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            val res = manager.createOutgoingShare(
+                                label = label,
+                                vins = selectedVins.toList(),
+                                readOnly = readOnly,
+                                keyPassphrase = keyPassphrase,
+                                filePassphrase = filePassphrase,
+                            )
+                            busy = false
+                            onCreated(res.message)
+                        }
+                    },
+                    enabled = !busy && selectedVins.isNotEmpty() && (readOnly || keyPassphrase.length >= 4),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (busy) "Publishing…" else "Create & publish")
+                }
+            }
+        }
     }
 }
 
