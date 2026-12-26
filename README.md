@@ -1,0 +1,100 @@
+# Alara — Family Garage for Škoda Connect
+
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Android-8.1%2B_(API_27)-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.5_%2B_Jetpack_Compose-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+
+**Alara** is an independent, open-source Android companion app built around the official **Škoda Connect Public API**. It brings an entire household's Škoda EV, PHEV, and ICE vehicles into a single multi-car garage with smart charging, local trip & carbon analytics, home screen widgets, and serverless multi-cloud sync & sharing.
+
+> **Disclaimer:** Alara is an independent open-source project and is **not** affiliated with, endorsed by, or sponsored by Škoda Auto a.s. All screenshots below use mock demo data.
+
+---
+
+## Screenshots
+
+| Vehicle Dashboard | Smart Charging & Off-Peak | EV Impact & Eco-Score | Family Garage | Multi-Cloud Sync & Sharing |
+| :---: | :---: | :---: | :---: | :---: |
+| ![Vehicle Dashboard](docs/screenshots/01-vehicle-dashboard.png) | ![Smart Charging](docs/screenshots/02-smart-charging.png) | ![EV Impact](docs/screenshots/03-ev-impact-metrics.png) | ![Family Garage](docs/screenshots/04-family-garage.png) | ![Cloud Sync](docs/screenshots/05-cloud-sync-sharing.png) |
+
+---
+
+## Key Features
+
+### Multi-Car Family Garage & Controls
+- **Unified multi-account garage:** Manage multiple Škoda vehicles across accounts with horizontal swipe switching and animated car transitions.
+- **Remote controls & custom Quick Actions:** Climate control, auxiliary heating/ventilation, start/stop charging, AC current limit, and long-press reorderable quick actions.
+- **Home screen widgets:** 4×2 interactive widget and 2×2 compact widget that independently cycle across your cars.
+- **Live weather & parking map:** OSMDroid map with Saved Places geofences and Open-Meteo outside temperature.
+
+### Smart Charging & Energy Analytics
+- **Unified Charge Limit & Off-Peak Scheduling:** Named presets (`Daily 80%`, `Trip 100%`, `Storage 60%`) and Off-peak charging windows with optional *Home / Saved places only* geofencing — uses native API controls on newer EVs/PHEVs and Alara-managed background Start/Stop on older EVs (e.g. CitigoE iV).
+- **Local Trip & Efficiency Tracking:** Rebuilds trips, weekly kWh/100 km (or L/100 km) trends, and 35-day activity heatmaps from local odometer snapshots with plateau compaction.
+- **Dual-Tariff Pricing & EV / ICE Impact:** Peak/off-peak electricity rates (with all-day weekends), multi-currency travel conversion (ECB rates), CO₂ & tailpipe pollutant avoidance (NOx, PM2.5), battery carbon payback, and an **Eco-Score** with streaks & tiered badges.
+
+### Serverless Multi-Cloud Sync & Selective Sharing
+- **Zero central backend:** Sync directly to your own **Google Drive** (OAuth 2.0 PKCE, narrow `drive.file` scope), **Microsoft OneDrive** (OAuth 2.0 PKCE + Graph API), **WebDAV** (Nextcloud/OwnCloud/NAS), or a local file.
+- **End-to-end encryption:** Optional AES-256-GCM full-file password protection and passphrase-encrypted API key backups.
+- **Selective car sharing & owner-enforced View-only mode:** Share specific cars from Garage as dedicated `Alara/alara-share-<name>.json` files (**View-only** omits API keys and hides all remote controls; **Full control** encrypts only the selected keys). Link shared cars from multiple people across different clouds without mixing them into your primary backup.
+- **API quota protection & adaptive polling:** Reuses fresh cloud snapshots (< 2 min) across family phones, polls every 15 min in the background, and automatically speeds up to 5 min (charging/unlocked) and 2 min (approaching a virtual charge limit).
+
+---
+
+## Architecture & Modules
+
+Alara follows a modular Kotlin + Jetpack Compose architecture with Material 3 theming (MB Light/Dark & RS Light/Dark) and a custom 24×24 automotive vector icon set:
+
+```text
+app/                 # Navigation, WorkManager sync, Cloud Sync backends, Widgets, Help & Metrics UI
+core/
+  common/            # Shared formatters & utilities
+  model/             # Domain models, snapshot compaction, trip & efficiency analytics
+  network/           # Retrofit + OkHttp Škoda Public API client & rate-limit tracking
+  storage/           # DataStore, EncryptedSharedPreferences (Keystore), local JSON stores
+  data/              # VehicleRepository, caching, Open-Meteo weather client
+  ui/                # Design system, themes, custom AppIcons, reusable Compose components
+feature/
+  onboarding/        # API key onboarding flow
+  garage/            # Garage screen, account management, debug Developer card
+  vehicle/           # Vehicle dashboard, charging, climate, service & schedules
+tools/
+  mock-api/          # Local mock Škoda Public API server for development
+  fake-cloud/        # Local fake Google Drive & OneDrive server for E2E sync testing
+```
+
+---
+
+## Building & Local Setup
+
+### Prerequisites
+- Android Studio (Ladybug / Meerkat+) or JDK 17 + Android SDK (compileSdk 37, minSdk 27)
+
+### Optional OAuth Configuration (`local.properties`)
+The app builds and runs out of the box without cloud OAuth keys. To enable native Google Drive or OneDrive sign-in in your own build, add to `local.properties` (gitignored):
+
+```properties
+GOOGLE_DRIVE_CLIENT_ID=<your-android-oauth-client-id>.apps.googleusercontent.com
+ONEDRIVE_CLIENT_ID=<your-entra-public-client-id>
+```
+
+### Build & Run Tests
+```bash
+# Run JVM unit tests (snapshot compaction & cloud sync isolation)
+./gradlew :core:model:test :app:testDebugUnitTest
+
+# Build & install debug APK
+./gradlew :app:installDebug
+
+# Build minified release bundle (.aab)
+./gradlew :app:bundleRelease
+```
+
+### Local Mock API & Fake Cloud Harness
+- `tools/mock-api/` provides a local mock Škoda Public API server (`http://10.0.2.2:8080/` from the Android Emulator) with demo VINs (`TMBDEMO0000000001`–`0003`).
+- `tools/fake-cloud/` provides a local Google Drive v3 / Microsoft Graph v1.0 emulator for testing multi-cloud sharing end-to-end in debug builds.
+
+---
+
+## Privacy & License
+
+- **Privacy Policy:** [docs/privacy.html](docs/privacy.html) — zero analytics, zero ads, zero developer servers.
+- **License:** Licensed under the [Apache License 2.0](LICENSE).
