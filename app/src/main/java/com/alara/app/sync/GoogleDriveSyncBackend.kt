@@ -42,6 +42,15 @@ class GoogleDriveSyncBackend(
     fun isSignedIn(): Boolean = !prefs.getString(KEY_REFRESH_TOKEN, null).isNullOrBlank() ||
         !prefs.getString(KEY_ACCESS_TOKEN, null).isNullOrBlank()
 
+    private fun driveApiBase(): String =
+        SyncEndpointOverrides.get(context, SyncEndpointOverrides.KEY_GDRIVE_API) ?: DRIVE_API
+
+    private fun driveUploadApiBase(): String =
+        SyncEndpointOverrides.get(context, SyncEndpointOverrides.KEY_GDRIVE_UPLOAD_API) ?: DRIVE_UPLOAD_API
+
+    private fun tokenEndpoint(): String =
+        SyncEndpointOverrides.get(context, SyncEndpointOverrides.KEY_GDRIVE_TOKEN) ?: TOKEN_ENDPOINT
+
     fun extractFileId(linkOrId: String): String {
         val trimmed = linkOrId.trim()
         return Regex("/d/([a-zA-Z0-9_-]{10,})").find(trimmed)?.groupValues?.get(1)
@@ -64,7 +73,7 @@ class GoogleDriveSyncBackend(
     suspend fun readFileById(fileId: String): String? = withContext(Dispatchers.IO) {
         val token = ensureAccessToken()
         try {
-            httpRequest(method = "GET", url = "$DRIVE_API/files/$fileId?alt=media", bearerToken = token)
+            httpRequest(method = "GET", url = "${driveApiBase()}/files/$fileId?alt=media", bearerToken = token)
         } catch (e: HttpException) {
             if (e.code == 404) null else throw e
         }
@@ -75,7 +84,7 @@ class GoogleDriveSyncBackend(
         val token = ensureAccessToken()
         httpRequest(
             method = "PATCH",
-            url = "$DRIVE_UPLOAD_API/files/$fileId?uploadType=media",
+            url = "${driveUploadApiBase()}/files/$fileId?uploadType=media",
             bearerToken = token,
             contentType = "application/json; charset=UTF-8",
             body = content,
@@ -97,7 +106,7 @@ class GoogleDriveSyncBackend(
             try {
                 httpRequest(
                     method = "PATCH",
-                    url = "$DRIVE_UPLOAD_API/files/$existingFileId?uploadType=media",
+                    url = "${driveUploadApiBase()}/files/$existingFileId?uploadType=media",
                     bearerToken = token,
                     contentType = "application/json; charset=UTF-8",
                     body = content,
@@ -127,7 +136,7 @@ class GoogleDriveSyncBackend(
         }
         val createdJson = httpRequest(
             method = "POST",
-            url = "$DRIVE_UPLOAD_API/files?uploadType=multipart&fields=id",
+            url = "${driveUploadApiBase()}/files?uploadType=multipart&fields=id",
             bearerToken = token,
             contentType = "multipart/related; boundary=$boundary",
             body = multipartBody,
@@ -193,7 +202,7 @@ class GoogleDriveSyncBackend(
             )
             val respJson = httpRequest(
                 method = "POST",
-                url = TOKEN_ENDPOINT,
+                url = tokenEndpoint(),
                 contentType = "application/x-www-form-urlencoded",
                 body = body,
             )
@@ -218,7 +227,7 @@ class GoogleDriveSyncBackend(
     override suspend fun readText(): String? = withContext(Dispatchers.IO) {
         val token = ensureAccessToken()
         val fileId = findSyncFileId(token) ?: return@withContext null
-        val url = "$DRIVE_API/files/$fileId?alt=media"
+        val url = "${driveApiBase()}/files/$fileId?alt=media"
         try {
             httpRequest(method = "GET", url = url, bearerToken = token)
         } catch (e: HttpException) {
@@ -238,7 +247,7 @@ class GoogleDriveSyncBackend(
             try {
                 httpRequest(
                     method = "PATCH",
-                    url = "$DRIVE_UPLOAD_API/files/$existingId?uploadType=media",
+                    url = "${driveUploadApiBase()}/files/$existingId?uploadType=media",
                     bearerToken = token,
                     contentType = "application/json; charset=UTF-8",
                     body = content,
@@ -271,7 +280,7 @@ class GoogleDriveSyncBackend(
         }
         val createdJson = httpRequest(
             method = "POST",
-            url = "$DRIVE_UPLOAD_API/files?uploadType=multipart&fields=id",
+            url = "${driveUploadApiBase()}/files?uploadType=multipart&fields=id",
             bearerToken = token,
             contentType = "multipart/related; boundary=$boundary",
             body = multipartBody,
@@ -301,7 +310,7 @@ class GoogleDriveSyncBackend(
         )
         val respJson = httpRequest(
             method = "POST",
-            url = TOKEN_ENDPOINT,
+            url = tokenEndpoint(),
             contentType = "application/x-www-form-urlencoded",
             body = body,
         )
@@ -319,7 +328,7 @@ class GoogleDriveSyncBackend(
     private fun findSyncFileId(token: String): String? {
         prefs.getString(KEY_FILE_ID, null)?.takeIf { it.isNotBlank() }?.let { return it }
         val q = URLEncoder.encode("name='$FILE_NAME' and trashed=false", "UTF-8")
-        val url = "$DRIVE_API/files?q=$q&spaces=drive&fields=files(id,name)&orderBy=modifiedTime%20desc&pageSize=5"
+        val url = "${driveApiBase()}/files?q=$q&spaces=drive&fields=files(id,name)&orderBy=modifiedTime%20desc&pageSize=5"
         val respJson = httpRequest(method = "GET", url = url, bearerToken = token)
         val list = gson.fromJson(respJson, DriveFileList::class.java)
         val foundId = list?.files?.firstOrNull()?.id
@@ -335,7 +344,7 @@ class GoogleDriveSyncBackend(
             "name='$FOLDER_NAME' and mimeType='application/vnd.google-apps.folder' and trashed=false",
             "UTF-8",
         )
-        val searchUrl = "$DRIVE_API/files?q=$q&spaces=drive&fields=files(id,name)&pageSize=5"
+        val searchUrl = "${driveApiBase()}/files?q=$q&spaces=drive&fields=files(id,name)&pageSize=5"
         val searchJson = httpRequest(method = "GET", url = searchUrl, bearerToken = token)
         val existing = gson.fromJson(searchJson, DriveFileList::class.java)?.files?.firstOrNull()?.id
         if (!existing.isNullOrBlank()) {
@@ -351,7 +360,7 @@ class GoogleDriveSyncBackend(
         )
         val createdJson = httpRequest(
             method = "POST",
-            url = "$DRIVE_API/files?fields=id",
+            url = "${driveApiBase()}/files?fields=id",
             bearerToken = token,
             contentType = "application/json; charset=UTF-8",
             body = createBody,

@@ -37,6 +37,14 @@ class OneDriveSyncBackend(
     fun isSignedIn(): Boolean = !prefs.getString(KEY_REFRESH_TOKEN, null).isNullOrBlank() ||
         !prefs.getString(KEY_ACCESS_TOKEN, null).isNullOrBlank()
 
+    private fun graphBase(): String =
+        SyncEndpointOverrides.get(context, SyncEndpointOverrides.KEY_ONEDRIVE_GRAPH) ?: GRAPH_BASE
+
+    private fun tokenEndpoint(): String =
+        SyncEndpointOverrides.get(context, SyncEndpointOverrides.KEY_ONEDRIVE_TOKEN) ?: TOKEN_ENDPOINT
+
+    private fun fileContentUrl(): String = "${graphBase()}/me/drive/root:/$FOLDER_NAME/$FILE_NAME:/content"
+
     fun startAuth(activityContext: Context): Result<Unit> = runCatching {
         val clientId = BuildConfig.ONEDRIVE_CLIENT_ID
         require(clientId.isNotBlank()) { "OneDrive Client ID is not configured" }
@@ -93,7 +101,7 @@ class OneDriveSyncBackend(
             )
             val respJson = httpRequest(
                 method = "POST",
-                url = TOKEN_ENDPOINT,
+                url = tokenEndpoint(),
                 contentType = "application/x-www-form-urlencoded",
                 body = body,
             )
@@ -118,7 +126,7 @@ class OneDriveSyncBackend(
     override suspend fun readText(): String? = withContext(Dispatchers.IO) {
         val token = ensureAccessToken()
         try {
-            httpRequest(method = "GET", url = FILE_CONTENT_URL, bearerToken = token)
+            httpRequest(method = "GET", url = fileContentUrl(), bearerToken = token)
         } catch (e: HttpException) {
             if (e.code == 404) null else throw e
         }
@@ -128,7 +136,7 @@ class OneDriveSyncBackend(
         val token = ensureAccessToken()
         httpRequest(
             method = "PUT",
-            url = FILE_CONTENT_URL,
+            url = fileContentUrl(),
             bearerToken = token,
             contentType = "application/json; charset=UTF-8",
             body = content,
@@ -154,7 +162,7 @@ class OneDriveSyncBackend(
         val token = ensureAccessToken()
         val respJson = httpRequest(
             method = "GET",
-            url = "https://graph.microsoft.com/v1.0/me/drive/sharedWithMe",
+            url = "${graphBase()}/me/drive/sharedWithMe",
             bearerToken = token,
         )
         val parsed = gson.fromJson(respJson, SharedListResponse::class.java)
@@ -196,7 +204,7 @@ class OneDriveSyncBackend(
     /** Creates or updates a named JSON file inside the visible `Alara` folder in OneDrive. */
     suspend fun writeNamedFileInAlaraFolder(fileName: String, content: String) = withContext(Dispatchers.IO) {
         val token = ensureAccessToken()
-        val url = "https://graph.microsoft.com/v1.0/me/drive/root:/$FOLDER_NAME/$fileName:/content"
+        val url = "${graphBase()}/me/drive/root:/$FOLDER_NAME/$fileName:/content"
         httpRequest(
             method = "PUT",
             url = url,
@@ -214,10 +222,10 @@ class OneDriveSyncBackend(
             require(parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
                 "Invalid OneDrive shared item reference"
             }
-            return "https://graph.microsoft.com/v1.0/drives/${parts[0]}/items/${parts[1]}/content"
+            return "${graphBase()}/drives/${parts[0]}/items/${parts[1]}/content"
         }
         val cleanPath = trimmed.trimStart('/')
-        return "https://graph.microsoft.com/v1.0/me/drive/root:/$cleanPath:/content"
+        return "${graphBase()}/me/drive/root:/$cleanPath:/content"
     }
 
     private fun ensureAccessToken(): String {
@@ -236,7 +244,7 @@ class OneDriveSyncBackend(
         )
         val respJson = httpRequest(
             method = "POST",
-            url = TOKEN_ENDPOINT,
+            url = tokenEndpoint(),
             contentType = "application/x-www-form-urlencoded",
             body = body,
         )
@@ -340,9 +348,8 @@ class OneDriveSyncBackend(
         private const val AUTH_ENDPOINT = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
         private const val TOKEN_ENDPOINT = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
         private const val SCOPES = "Files.ReadWrite offline_access"
+        private const val GRAPH_BASE = "https://graph.microsoft.com/v1.0"
         private const val FOLDER_NAME = "Alara"
         private const val FILE_NAME = "alara-sync.json"
-        private const val FILE_CONTENT_URL =
-            "https://graph.microsoft.com/v1.0/me/drive/root:/$FOLDER_NAME/$FILE_NAME:/content"
     }
 }

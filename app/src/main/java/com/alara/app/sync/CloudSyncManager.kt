@@ -771,21 +771,38 @@ class CloudSyncManager(
                     }
                 }
 
-                // 4. Build merged payload to write back.
-                val localCached = repository.allCachedVehicles()
-                val localHistory = repository.allHistorySnapshot()
-                val localSpecs = repository.allSpecs()
+                // 4. Build merged payload to write back, strictly excluding foreign LinkedSyncSource
+                //    cars so someone else's shared cars never leak into your primary backup.
                 val localAccounts = repository.accounts.first()
+                val linkedVins = LinkedSyncStore.loadAll(context).flatMap { it.syncedVins }.toSet()
+                val cloudOnlyVins = localAccounts
+                    .filter { it.id.startsWith("cloud_") || it.label.endsWith(" (Cloud)") }
+                    .flatMap { it.vehicleVins }
+                    .toSet()
+                val primaryRemoteVins = remote?.cachedVehicles?.keys.orEmpty()
+                val excludedVins = SyncIsolation.excludedFromPrimaryPush(
+                    linkedVins = linkedVins,
+                    cloudOnlyVins = cloudOnlyVins,
+                    primaryRemoteVins = primaryRemoteVins,
+                )
+
+                val localCached = repository.allCachedVehicles().filterKeys { it !in excludedVins }
+                val localHistory = repository.allHistorySnapshot().filterKeys { it !in excludedVins }
+                val localSpecs = repository.allSpecs().filterKeys { it !in excludedVins }
                 val labelsByVin = LinkedHashMap<String, String>()
-                remote?.labelsByVin?.let { labelsByVin.putAll(it) }
+                remote?.labelsByVin?.forEach { (vin, lbl) ->
+                    if (vin !in excludedVins) labelsByVin[vin] = lbl
+                }
                 localAccounts.forEach { acc ->
                     acc.vehicleVins.forEach { vin ->
-                        if (acc.label.isNotBlank() && !acc.label.endsWith("(Cloud)")) {
+                        if (vin !in excludedVins && acc.label.isNotBlank() && !acc.label.endsWith("(Cloud)")) {
                             labelsByVin[vin] = acc.label
                         }
                     }
                 }
-                val allVins = (localCached.keys + localHistory.keys + localSpecs.keys + remote?.sessionCosts?.keys.orEmpty()).toSet()
+                val allVins = (localCached.keys + localHistory.keys + localSpecs.keys + remote?.sessionCosts?.keys.orEmpty())
+                    .filterNot { it in excludedVins }
+                    .toSet()
                 val allSessionCosts = LinkedHashMap<String, Map<String, SessionCostEntry>>()
                 allVins.forEach { vin ->
                     val map = SessionCostStore.loadForVin(context, vin)
@@ -800,16 +817,21 @@ class CloudSyncManager(
                 val allEvImpact = EvImpactPrefs.load(context)
                 val localTariff = ElectricityTariffStore.load(context)
                 val allClimateSchedules = SmartClimateScheduleStore.loadAll(context)
+                    .filterKeys { it !in excludedVins }
                 val allChargeSchedules = SmartChargeScheduleStore.loadAll(context)
+                    .filterKeys { it !in excludedVins }
                 val allQuickActionOrders = context
                     .getSharedPreferences("quick_actions_order_v1", Context.MODE_PRIVATE)
                     .all
-                    .mapNotNull { (k, v) -> (v as? String)?.takeIf { it.isNotBlank() }?.let { k to it } }
+                    .mapNotNull { (k, v) ->
+                        if (k in excludedVins) null
+                        else (v as? String)?.takeIf { it.isNotBlank() }?.let { k to it }
+                    }
                     .toMap()
 
                 val encryptedKeysBlob = when {
                     !exportPassphrase.isNullOrBlank() -> {
-                        val keys = repository.exportApiKeysByVin()
+                        val keys = repository.exportApiKeysByVin().filterKeys { it !in excludedVins }
                         if (keys.isNotEmpty()) {
                             encryptAesGcm(gson.toJson(KeyBundleJson(keys)), exportPassphrase)
                         } else {
