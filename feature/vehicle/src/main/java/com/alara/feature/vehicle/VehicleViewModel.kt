@@ -41,7 +41,11 @@ class VehicleViewModel(
         }
         viewModelScope.launch {
             repository.accountFor(vin).collectLatest { account ->
-                state = state.copy(quota = account?.quota, accountLabel = account?.label)
+                state = state.copy(
+                    quota = account?.quota,
+                    accountLabel = account?.label,
+                    isReadOnly = account != null && !repository.hasApiKey(account.id),
+                )
             }
         }
         viewModelScope.launch {
@@ -179,6 +183,8 @@ data class DetailState(
     val quota: RateLimitInfo? = null,
     /** The name we gave this car in Alara (account label); shown as the big title. */
     val accountLabel: String? = null,
+    /** True when this car came from a read-only cloud share (no local API key). */
+    val isReadOnly: Boolean = false,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val rateLimited: Boolean = false,

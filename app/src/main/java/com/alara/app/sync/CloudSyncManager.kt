@@ -98,9 +98,14 @@ class CloudSyncManager(
 
     val isGoogleDriveConfigured: Boolean get() = googleDriveBackend.isConfigured
     val isOneDriveConfigured: Boolean get() = oneDriveBackend.isConfigured
+    val isGoogleDriveSignedIn: Boolean get() = googleDriveBackend.isSignedIn()
+    val isOneDriveSignedIn: Boolean get() = oneDriveBackend.isSignedIn()
 
     private val _status = MutableStateFlow(loadStatus())
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
+
+    private val _linkedSources = MutableStateFlow(LinkedSyncStore.loadAll(context))
+    val linkedSources: StateFlow<List<LinkedSyncSource>> = _linkedSources.asStateFlow()
 
     fun connectUri(uri: Uri): String {
         runCatching {
@@ -212,6 +217,182 @@ class CloudSyncManager(
             .apply()
         _status.value = loadStatus()
         return syncNow()
+    }
+
+    suspend fun listOneDriveSharedFiles(): Result<List<OneDriveSyncBackend.SharedDriveItem>> =
+        runCatching { oneDriveBackend.listSharedJsonFiles() }
+
+    suspend fun addLinkedSource(
+        label: String,
+        providerType: SyncProviderType,
+        rawRef: String,
+        username: String = "",
+        password: String = "",
+        filePassphrase: String? = null,
+    ): SyncResult {
+        val normalizedRef = runCatching {
+            when (providerType) {
+                SyncProviderType.GOOGLE_DRIVE -> googleDriveBackend.extractFileId(rawRef)
+                SyncProviderType.ONEDRIVE -> rawRef.trim()
+                SyncProviderType.WEBDAV -> {
+                    val t = rawRef.trim()
+                    require(t.startsWith("http://") || t.startsWith("https://")) {
+                        "WebDAV URL must start with https:// or http://"
+                    }
+                    when {
+                        t.endsWith(".json", ignoreCase = true) -> t
+                        t.endsWith("/") -> "${t}alara-sync.json"
+                        else -> "$t/alara-sync.json"
+                    }
+                }
+                SyncProviderType.LOCAL_SAF -> error("Local SAF files cannot be added as linked cloud shares")
+            }
+        }.getOrElse { e ->
+            return SyncResult(false, e.message ?: "Invalid shared file link")
+        }
+
+        val source = LinkedSyncSource(
+            id = "link_${System.currentTimeMillis()}",
+            label = label.trim().ifBlank { "Shared car" },
+            providerType = providerType,
+            remoteRef = normalizedRef,
+            username = username.trim(),
+            password = password,
+            filePassphrase = filePassphrase?.takeIf { it.isNotBlank() },
+            isReadOnly = true,
+        )
+        _linkedSources.value = LinkedSyncStore.upsert(context, source)
+        return syncLinkedSource(source.id)
+    }
+
+    fun removeLinkedSource(id: String) {
+        _linkedSources.value = LinkedSyncStore.remove(context, id)
+    }
+
+    /**
+     * Syncs a single linked/shared source with strict isolation:
+     * - Only merges vehicle state, history, specs, costs, labels, and optional encrypted keys for its VINs.
+     * - Never overwrites the user's personal settings, saved places, tariffs, or other cars.
+     * - Enforces owner read-only mode whenever `shareReadOnly == true` or no API keys exist for those VINs.
+     */
+    suspend fun syncLinkedSource(
+        id: String,
+        unlockFilePassphrase: String? = null,
+        importKeysPassphrase: String? = null,
+    ): SyncResult = withContext(Dispatchers.IO) {
+        val source = LinkedSyncStore.loadAll(context).firstOrNull { it.id == id }
+            ?: return@withContext SyncResult(false, "Linked source not found")
+
+        try {
+            val remoteRaw = when (source.providerType) {
+                SyncProviderType.GOOGLE_DRIVE -> googleDriveBackend.readFileById(source.remoteRef)
+                SyncProviderType.ONEDRIVE -> oneDriveBackend.readLinkedFile(source.remoteRef)
+                SyncProviderType.WEBDAV -> webDavBackend.readUrl(source.remoteRef, source.username, source.password)
+                SyncProviderType.LOCAL_SAF -> null
+            } ?: return@withContext updateLinkedError(source, "Shared file not found or empty")
+
+            var activePass = source.filePassphrase
+            val plainJson = run {
+                val envelope = runCatching {
+                    gson.fromJson(remoteRaw, EncryptedFileEnvelope::class.java)
+                }.getOrNull()
+                if (envelope?.alaraEncrypted == true && envelope.blob != null) {
+                    val candidate = unlockFilePassphrase?.takeIf { it.isNotBlank() } ?: activePass
+                    if (candidate.isNullOrBlank()) {
+                        return@withContext updateLinkedError(
+                            source,
+                            "Shared file is password-protected",
+                            needsFilePass = true,
+                        )
+                    }
+                    val decrypted = decryptAesGcm(envelope.blob, candidate)
+                        ?: return@withContext updateLinkedError(
+                            source,
+                            "Wrong password for shared file",
+                            needsFilePass = true,
+                        )
+                    activePass = candidate
+                    decrypted
+                } else {
+                    remoteRaw
+                }
+            }
+
+            val remote = runCatching { gson.fromJson(plainJson, CloudSyncPayload::class.java) }.getOrNull()
+                ?: return@withContext updateLinkedError(source, "Could not parse shared sync file")
+
+            var decryptedKeys: Map<String, String> = emptyMap()
+            val remoteHasKeys = remote.encryptedKeys != null
+            if (remoteHasKeys && !importKeysPassphrase.isNullOrBlank()) {
+                val decryptedJson = decryptAesGcm(remote.encryptedKeys!!, importKeysPassphrase)
+                    ?: return@withContext updateLinkedError(source, "Wrong passphrase for shared API keys")
+                decryptedKeys = runCatching {
+                    gson.fromJson(decryptedJson, KeyBundleJson::class.java)?.keysByVin.orEmpty()
+                }.getOrDefault(emptyMap())
+            }
+
+            // Strictly isolated merge: ONLY vehicle state, history, specs, costs, labels, and keys for VINs in this file.
+            val vinsInFile = (
+                remote.cachedVehicles.orEmpty().keys +
+                    remote.history.orEmpty().keys +
+                    remote.specs.orEmpty().keys
+                ).toList()
+
+            repository.mergeCloudData(
+                cachedVehicles = remote.cachedVehicles.orEmpty(),
+                history = remote.history.orEmpty(),
+                specs = remote.specs.orEmpty(),
+                labelsByVin = remote.labelsByVin.orEmpty(),
+                decryptedApiKeysByVin = decryptedKeys,
+            )
+            remote.sessionCosts.orEmpty().forEach { (vin, entries) ->
+                val local = SessionCostStore.loadForVin(context, vin)
+                entries.forEach { (sessionKey, entry) ->
+                    if (sessionKey !in local) {
+                        SessionCostStore.saveEntry(context, vin, entry)
+                    }
+                }
+            }
+
+            val ownerReadOnly = remote.shareReadOnly == true || !remoteHasKeys
+            val localKeysForVins = repository.exportApiKeysByVin().filterKeys { it in vinsInFile }
+            val needsKeysPass = remoteHasKeys && decryptedKeys.isEmpty() && localKeysForVins.isEmpty()
+
+            val updated = source.copy(
+                filePassphrase = activePass,
+                isReadOnly = ownerReadOnly,
+                syncedVins = vinsInFile,
+                lastSyncEpochMs = System.currentTimeMillis(),
+                lastError = null,
+            )
+            _linkedSources.value = LinkedSyncStore.upsert(context, updated)
+            SyncResult(
+                success = true,
+                message = "${source.label}: synced ${vinsInFile.size} car(s)" +
+                    if (ownerReadOnly) " (view only)" else "",
+                needsPassphraseToImportKeys = needsKeysPass,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            updateLinkedError(source, "Sync failed: ${e.message ?: "could not reach shared file"}")
+        }
+    }
+
+    suspend fun syncAllLinkedSources() {
+        val list = LinkedSyncStore.loadAll(context)
+        list.forEach { src ->
+            syncLinkedSource(src.id)
+        }
+    }
+
+    private fun updateLinkedError(
+        source: LinkedSyncSource,
+        message: String,
+        needsFilePass: Boolean = false,
+    ): SyncResult {
+        _linkedSources.value = LinkedSyncStore.upsert(context, source.copy(lastError = message))
+        return SyncResult(false, message, needsFilePassphrase = needsFilePass)
     }
 
     private fun activeBackend(): SyncBackend? {
@@ -541,11 +722,18 @@ class CloudSyncManager(
 
     override suspend fun pullBeforeRefresh(vin: String, maxAgeMs: Long): CachedVehicle? {
         val current = _status.value
-        if (!current.isConnected || !current.autoSync) return null
+        val hasLinked = _linkedSources.value.isNotEmpty()
+        if ((!current.isConnected || !current.autoSync) && !hasLinked) return null
         val now = System.currentTimeMillis()
         // Debounce cloud reads to at most once every 30s across rapid multi-VIN refreshes.
         if (now - lastPullEpochMs > 30_000L) {
-            syncNow()
+            if (current.isConnected && current.autoSync) {
+                syncNow()
+            }
+            if (hasLinked) {
+                syncAllLinkedSources()
+            }
+            lastPullEpochMs = System.currentTimeMillis()
         }
         val cached = repository.allCachedVehicles()[vin] ?: return null
         val ageMs = System.currentTimeMillis() - cached.state.fetchedAtEpochMs
@@ -639,6 +827,7 @@ class CloudSyncManager(
     private data class CloudSyncPayload(
         val schemaVersion: Int = 2,
         val updatedAtEpochMs: Long = 0L,
+        val shareReadOnly: Boolean? = null,
         val cachedVehicles: Map<String, CachedVehicle>? = null,
         val history: Map<String, List<VehicleSnapshot>>? = null,
         val specs: Map<String, VehicleSpec>? = null,

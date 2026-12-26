@@ -402,7 +402,36 @@ fun VehicleScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
-                if (vehicle != null && quickActions.isNotEmpty()) {
+                if (state.isReadOnly && vehicle != null) {
+                    item {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    AppIcons.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    "View-only shared car · remote controls disabled by owner",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else if (vehicle != null && quickActions.isNotEmpty()) {
                     item {
                         QuickActionsBar(
                             actions = quickActions,
@@ -443,14 +472,14 @@ fun VehicleScreen(
                         item { FuelSection(it, fuelCapacity, state.spec.energyPricePerUnit) }
                     }
                     v.charging?.let {
-                        val canSetCurrent = v.operations.any { op -> op.name == "setChargingCurrent" }
-                        val preferredOffPeakMode = it.availableChargeModes?.firstOrNull { mode ->
+                        val canSetCurrent = !state.isReadOnly && v.operations.any { op -> op.name == "setChargingCurrent" }
+                        val preferredOffPeakMode = if (state.isReadOnly) null else it.availableChargeModes?.firstOrNull { mode ->
                             mode.equals("PREFERRED_CHARGING_TIMES", ignoreCase = true) ||
                                 mode.equals("HOME_STORAGE_CHARGING", ignoreCase = true)
                         }
-                        val canSetMode = v.operations.any { op -> op.name == "setChargeMode" } &&
+                        val canSetMode = !state.isReadOnly && v.operations.any { op -> op.name == "setChargeMode" } &&
                             it.availableChargeModes?.isNotEmpty() == true
-                        val supportsVirtualSchedule = preferredOffPeakMode == null &&
+                        val supportsVirtualSchedule = !state.isReadOnly && preferredOffPeakMode == null &&
                             v.operations.any { op -> op.name == "startCharging" } &&
                             v.operations.any { op -> op.name == "stopCharging" }
                         item {
@@ -463,7 +492,7 @@ fun VehicleScreen(
                                 evCapacity,
                                 state.spec.energyPricePerUnit,
                                 state.history,
-                                chargeLimitConfig = if (supportsChargeLimit) vclConfig else null,
+                                chargeLimitConfig = if (!state.isReadOnly && supportsChargeLimit) vclConfig else null,
                                 supportsNativeLimit = supportsNativeLimit,
                                 supportsVirtualLimit = supportsVirtualLimit,
                                 canSetChargingCurrent = canSetCurrent,
@@ -500,8 +529,8 @@ fun VehicleScreen(
                     v.auxiliaryHeating?.let { item { AuxHeatingSection(it, state.outsideTemperatureCelsius) } }
                     // Scheduled climate runs need a start command this car supports without an
                     // S-PIN — the background worker cannot prompt for one.
-                    val supportsScheduledAc = v.operations.any { it.name == "startAirConditioning" }
-                    val supportsScheduledAux = v.operations.any { it.name == "startAuxiliaryHeating" && !it.requiresSpin }
+                    val supportsScheduledAc = !state.isReadOnly && v.operations.any { it.name == "startAirConditioning" }
+                    val supportsScheduledAux = !state.isReadOnly && v.operations.any { it.name == "startAuxiliaryHeating" && !it.requiresSpin }
                     if (supportsScheduledAc || supportsScheduledAux) {
                         item {
                             SmartClimateSection(
@@ -572,7 +601,7 @@ fun VehicleScreen(
                         }
                     }
                     v.odometer?.let { item { OdometerSection(it) } }
-                    if (commands.isNotEmpty()) {
+                    if (!state.isReadOnly && commands.isNotEmpty()) {
                         item {
                             OperationsSection(
                                 ops = commands,

@@ -479,6 +479,8 @@ class VehicleRepository(
         historyStore.history.value
 
     /** Returns `vin -> apiKey` for accounts with a local API key (used ONLY for passphrase-encrypted export). */
+    fun hasApiKey(accountId: String): Boolean = !keyStore.getApiKey(accountId).isNullOrBlank()
+
     suspend fun exportApiKeysByVin(): Map<String, String> = withContext(dispatchers.io) {
         val out = LinkedHashMap<String, String>()
         accounts.first().forEach { acc ->

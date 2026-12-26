@@ -140,6 +140,72 @@ class OneDriveSyncBackend(
         prefs.edit().clear().apply()
     }
 
+    data class SharedDriveItem(
+        val driveId: String,
+        val itemId: String,
+        val name: String,
+        val ownerName: String?,
+    ) {
+        val remoteRef: String get() = "remote://$driveId/$itemId"
+    }
+
+    /** Lists `.json` files shared with this OneDrive account via Microsoft Graph `sharedWithMe`. */
+    suspend fun listSharedJsonFiles(): List<SharedDriveItem> = withContext(Dispatchers.IO) {
+        val token = ensureAccessToken()
+        val respJson = httpRequest(
+            method = "GET",
+            url = "https://graph.microsoft.com/v1.0/me/drive/sharedWithMe",
+            bearerToken = token,
+        )
+        val parsed = gson.fromJson(respJson, SharedListResponse::class.java)
+        parsed?.value.orEmpty().mapNotNull { item ->
+            val name = item.name ?: return@mapNotNull null
+            if (!name.endsWith(".json", ignoreCase = true)) return@mapNotNull null
+            val driveId = item.remoteItem?.parentReference?.driveId ?: return@mapNotNull null
+            val itemId = item.remoteItem.id ?: item.id ?: return@mapNotNull null
+            val owner = item.remoteItem.shared?.owner?.user?.displayName
+            SharedDriveItem(driveId = driveId, itemId = itemId, name = name, ownerName = owner)
+        }
+    }
+
+    /** Reads a linked OneDrive file (`remote://<driveId>/<itemId>` or root-relative path). */
+    suspend fun readLinkedFile(remoteRef: String): String? = withContext(Dispatchers.IO) {
+        val token = ensureAccessToken()
+        val url = resolveLinkedContentUrl(remoteRef)
+        try {
+            httpRequest(method = "GET", url = url, bearerToken = token)
+        } catch (e: HttpException) {
+            if (e.code == 404) null else throw e
+        }
+    }
+
+    /** Writes a linked OneDrive file (`remote://<driveId>/<itemId>` or root-relative path). */
+    suspend fun writeLinkedFile(remoteRef: String, content: String) = withContext(Dispatchers.IO) {
+        val token = ensureAccessToken()
+        val url = resolveLinkedContentUrl(remoteRef)
+        httpRequest(
+            method = "PUT",
+            url = url,
+            bearerToken = token,
+            contentType = "application/json; charset=UTF-8",
+            body = content,
+        )
+        Unit
+    }
+
+    private fun resolveLinkedContentUrl(remoteRef: String): String {
+        val trimmed = remoteRef.trim()
+        if (trimmed.startsWith("remote://")) {
+            val parts = trimmed.removePrefix("remote://").split("/", limit = 2)
+            require(parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                "Invalid OneDrive shared item reference"
+            }
+            return "https://graph.microsoft.com/v1.0/drives/${parts[0]}/items/${parts[1]}/content"
+        }
+        val cleanPath = trimmed.trimStart('/')
+        return "https://graph.microsoft.com/v1.0/me/drive/root:/$cleanPath:/content"
+    }
+
     private fun ensureAccessToken(): String {
         val cached = prefs.getString(KEY_ACCESS_TOKEN, null)
         val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
@@ -231,6 +297,22 @@ class OneDriveSyncBackend(
         @SerializedName("refresh_token") val refreshToken: String? = null,
         @SerializedName("expires_in") val expiresIn: Long? = null,
     )
+
+    private data class SharedListResponse(val value: List<SharedItemDto>? = null)
+    private data class SharedItemDto(
+        val id: String? = null,
+        val name: String? = null,
+        val remoteItem: RemoteItemDto? = null,
+    )
+    private data class RemoteItemDto(
+        val id: String? = null,
+        val parentReference: ParentRefDto? = null,
+        val shared: SharedInfoDto? = null,
+    )
+    private data class ParentRefDto(val driveId: String? = null)
+    private data class SharedInfoDto(val owner: IdentitySetDto? = null)
+    private data class IdentitySetDto(val user: IdentityDto? = null)
+    private data class IdentityDto(val displayName: String? = null)
 
     companion object {
         const val REDIRECT_URI = "com.alara.app://auth/onedrive"

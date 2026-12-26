@@ -42,18 +42,45 @@ class GoogleDriveSyncBackend(
     fun isSignedIn(): Boolean = !prefs.getString(KEY_REFRESH_TOKEN, null).isNullOrBlank() ||
         !prefs.getString(KEY_ACCESS_TOKEN, null).isNullOrBlank()
 
-    /** Points this Google Drive backend at a shared `alara-sync.json` via its Drive share URL or file ID. */
-    fun setSharedFileFromLink(linkOrId: String): String {
+    fun extractFileId(linkOrId: String): String {
         val trimmed = linkOrId.trim()
-        val fileId = Regex("/d/([a-zA-Z0-9_-]{10,})").find(trimmed)?.groupValues?.get(1)
+        return Regex("/d/([a-zA-Z0-9_-]{10,})").find(trimmed)?.groupValues?.get(1)
             ?: Regex("[?&]id=([a-zA-Z0-9_-]{10,})").find(trimmed)?.groupValues?.get(1)
             ?: trimmed.takeIf { Regex("^[a-zA-Z0-9_-]{15,}$").matches(it) }
             ?: error("Could not find a Google Drive file ID in that link")
+    }
+
+    /** Points this Google Drive backend at a shared `alara-sync.json` via its Drive share URL or file ID. */
+    fun setSharedFileFromLink(linkOrId: String): String {
+        val fileId = extractFileId(linkOrId)
         prefs.edit()
             .putString(KEY_FILE_ID, fileId)
             .putBoolean(KEY_IS_SHARED, true)
             .apply()
         return fileId
+    }
+
+    /** Reads a specific Google Drive file by ID (used by linked/shared sync sources). */
+    suspend fun readFileById(fileId: String): String? = withContext(Dispatchers.IO) {
+        val token = ensureAccessToken()
+        try {
+            httpRequest(method = "GET", url = "$DRIVE_API/files/$fileId?alt=media", bearerToken = token)
+        } catch (e: HttpException) {
+            if (e.code == 404) null else throw e
+        }
+    }
+
+    /** Overwrites a specific Google Drive file by ID (used by bidirectional linked sync sources). */
+    suspend fun writeFileById(fileId: String, content: String) = withContext(Dispatchers.IO) {
+        val token = ensureAccessToken()
+        httpRequest(
+            method = "PATCH",
+            url = "$DRIVE_UPLOAD_API/files/$fileId?uploadType=media",
+            bearerToken = token,
+            contentType = "application/json; charset=UTF-8",
+            body = content,
+        )
+        Unit
     }
 
     /** Launches the system browser for Google OAuth 2.0 PKCE authorization. */

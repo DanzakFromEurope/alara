@@ -913,12 +913,16 @@ private fun CloudSyncCard(
         (context.applicationContext as AlaraApplication).container.cloudSyncManager
     }
     val status by manager.status.collectAsState()
+    val linkedSources by manager.linkedSources.collectAsState()
     var showExportPassDialog by remember { mutableStateOf(false) }
     var showImportPassDialog by remember { mutableStateOf(false) }
     var showFilePassDialog by remember { mutableStateOf(false) }
     var showUnlockFileDialog by remember { mutableStateOf(false) }
     var showWebDavDialog by remember { mutableStateOf(false) }
     var showSharedDriveDialog by remember { mutableStateOf(false) }
+    var showAddLinkedSheet by remember { mutableStateOf(false) }
+    var unlockLinkedId by remember { mutableStateOf<String?>(null) }
+    var importKeysLinkedId by remember { mutableStateOf<String?>(null) }
 
     val createLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
@@ -1209,7 +1213,189 @@ private fun CloudSyncCard(
                     }
                 }
             }
+
+            // Linked / Shared car files from other owners (multi-cloud, owner-enforced read-only)
+            Spacer(Modifier.height(14.dp))
+            Hairline()
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Shared cars from others",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "Link extra files across Google Drive, OneDrive, or WebDAV",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                androidx.compose.material3.TextButton(onClick = { showAddLinkedSheet = true }) {
+                    Text("+ Add")
+                }
+            }
+            if (linkedSources.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    linkedSources.forEach { src ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = scheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        src.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = scheme.surface,
+                                    ) {
+                                        Text(
+                                            src.providerType.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = scheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    if (src.isReadOnly) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = scheme.secondaryContainer,
+                                        ) {
+                                            Text(
+                                                "View only",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                val metaLine = buildString {
+                                    if (src.syncedVins.isNotEmpty()) append("${src.syncedVins.size} car(s)")
+                                    src.lastSyncEpochMs?.let {
+                                        if (isNotEmpty()) append(" · ")
+                                        append(com.alara.core.common.formatEpochMs(it, "d MMM HH:mm"))
+                                    }
+                                }
+                                if (metaLine.isNotEmpty()) {
+                                    Text(
+                                        metaLine,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (!src.lastError.isNullOrBlank()) {
+                                    Text(
+                                        src.lastError,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.error,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    androidx.compose.material3.TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                val res = manager.syncLinkedSource(src.id)
+                                                onSnackbar(res.message)
+                                                if (res.needsFilePassphrase) unlockLinkedId = src.id
+                                                else if (res.needsPassphraseToImportKeys) importKeysLinkedId = src.id
+                                            }
+                                        },
+                                    ) {
+                                        Text("Sync")
+                                    }
+                                    androidx.compose.material3.TextButton(
+                                        onClick = {
+                                            manager.removeLinkedSource(src.id)
+                                            onSnackbar("Removed ${src.label}")
+                                        },
+                                    ) {
+                                        Text("Remove", color = scheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    if (showAddLinkedSheet) {
+        AddLinkedSourceSheet(
+            manager = manager,
+            onDismiss = { showAddLinkedSheet = false },
+            onAdded = { res, sourceId ->
+                showAddLinkedSheet = false
+                onSnackbar(res.message)
+                if (res.needsFilePassphrase && sourceId != null) unlockLinkedId = sourceId
+                else if (res.needsPassphraseToImportKeys && sourceId != null) importKeysLinkedId = sourceId
+            },
+            onSignInGoogle = {
+                val res = manager.startGoogleDriveSignIn(context)
+                if (res.isFailure) onSnackbar(res.exceptionOrNull()?.message ?: "Could not open Google sign-in")
+            },
+            onSignInOneDrive = {
+                val res = manager.startOneDriveSignIn(context)
+                if (res.isFailure) onSnackbar(res.exceptionOrNull()?.message ?: "Could not open OneDrive sign-in")
+            },
+        )
+    }
+
+    unlockLinkedId?.let { linkedId ->
+        PassphraseDialog(
+            title = "Unlock shared file",
+            description = "This shared car file is password-protected by its owner. Enter the file password to decrypt.",
+            confirmLabel = "Unlock & sync",
+            onDismiss = { unlockLinkedId = null },
+            onConfirm = { pass ->
+                unlockLinkedId = null
+                scope.launch {
+                    val res = manager.syncLinkedSource(linkedId, unlockFilePassphrase = pass)
+                    onSnackbar(res.message)
+                    if (res.needsFilePassphrase) unlockLinkedId = linkedId
+                    else if (res.needsPassphraseToImportKeys) importKeysLinkedId = linkedId
+                }
+            },
+        )
+    }
+
+    importKeysLinkedId?.let { linkedId ->
+        PassphraseDialog(
+            title = "Import shared car keys",
+            description = "The owner included encrypted API keys in this share. Enter the passphrase for full control, or cancel to keep View-only mode.",
+            confirmLabel = "Import keys",
+            onDismiss = { importKeysLinkedId = null },
+            onConfirm = { pass ->
+                importKeysLinkedId = null
+                scope.launch {
+                    val res = manager.syncLinkedSource(linkedId, importKeysPassphrase = pass)
+                    onSnackbar(res.message)
+                }
+            },
+        )
     }
 
     if (showSharedDriveDialog) {
@@ -1318,6 +1504,223 @@ private fun CloudSyncCard(
                 }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddLinkedSourceSheet(
+    manager: com.alara.app.sync.CloudSyncManager,
+    onDismiss: () -> Unit,
+    onAdded: (com.alara.app.sync.CloudSyncManager.SyncResult, String?) -> Unit,
+    onSignInGoogle: () -> Unit,
+    onSignInOneDrive: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var provider by remember { mutableStateOf(com.alara.app.sync.SyncProviderType.ONEDRIVE) }
+    var label by remember { mutableStateOf("") }
+    var remoteRef by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var oneDriveShared by remember { mutableStateOf<List<com.alara.app.sync.OneDriveSyncBackend.SharedDriveItem>>(emptyList()) }
+    var loadingShared by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(provider, manager.isOneDriveSignedIn) {
+        if (provider == com.alara.app.sync.SyncProviderType.ONEDRIVE && manager.isOneDriveSignedIn) {
+            loadingShared = true
+            oneDriveShared = manager.listOneDriveSharedFiles().getOrDefault(emptyList())
+            loadingShared = false
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = scheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Add shared car file",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Hairline()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    com.alara.app.sync.SyncProviderType.ONEDRIVE,
+                    com.alara.app.sync.SyncProviderType.GOOGLE_DRIVE,
+                    com.alara.app.sync.SyncProviderType.WEBDAV,
+                ).forEach { p ->
+                    val selected = provider == p
+                    Surface(
+                        onClick = {
+                            provider = p
+                            remoteRef = ""
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            p.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+
+            com.alara.core.ui.components.AppOutlinedTextField(
+                value = label,
+                onValueChange = { label = it },
+                label = { Text("Label (e.g. Parents' Octavia)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            when (provider) {
+                com.alara.app.sync.SyncProviderType.ONEDRIVE -> {
+                    if (!manager.isOneDriveSignedIn) {
+                        Text(
+                            "Sign in to OneDrive first to access files shared with your account.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        Button(onClick = onSignInOneDrive, modifier = Modifier.fillMaxWidth()) {
+                            Text("Sign in to OneDrive")
+                        }
+                    } else {
+                        if (loadingShared) {
+                            Text("Checking OneDrive shared files…", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        } else if (oneDriveShared.isNotEmpty()) {
+                            Text("Shared with you on OneDrive:", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                            oneDriveShared.forEach { item ->
+                                val picked = remoteRef == item.remoteRef
+                                Surface(
+                                    onClick = {
+                                        remoteRef = item.remoteRef
+                                        if (label.isBlank()) label = item.ownerName ?: item.name.removeSuffix(".json")
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (picked) scheme.primaryContainer else scheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, if (picked) scheme.primary else scheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                        Text(item.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                        item.ownerName?.let {
+                                            Text("Shared by $it", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        com.alara.core.ui.components.AppOutlinedTextField(
+                            value = remoteRef,
+                            onValueChange = { remoteRef = it },
+                            label = { Text("Or OneDrive path (e.g. Alara/alara-sync.json)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                com.alara.app.sync.SyncProviderType.GOOGLE_DRIVE -> {
+                    if (!manager.isGoogleDriveSignedIn) {
+                        Text(
+                            "Sign in to Google Drive first to read a shared file link.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        Button(onClick = onSignInGoogle, modifier = Modifier.fillMaxWidth()) {
+                            Text("Sign in to Google Drive")
+                        }
+                    } else {
+                        com.alara.core.ui.components.AppOutlinedTextField(
+                            value = remoteRef,
+                            onValueChange = { remoteRef = it },
+                            label = { Text("Google Drive share link or file ID") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                com.alara.app.sync.SyncProviderType.WEBDAV -> {
+                    com.alara.core.ui.components.AppOutlinedTextField(
+                        value = remoteRef,
+                        onValueChange = { remoteRef = it },
+                        label = { Text("WebDAV file or folder URL (https://…)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    com.alara.core.ui.components.AppOutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it },
+                        label = { Text("Username (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    com.alara.core.ui.components.AppOutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Password (optional)") },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                com.alara.app.sync.SyncProviderType.LOCAL_SAF -> Unit
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            val res = manager.addLinkedSource(
+                                label = label,
+                                providerType = provider,
+                                rawRef = remoteRef,
+                                username = username,
+                                password = password,
+                            )
+                            val addedId = manager.linkedSources.value.lastOrNull()?.id
+                            busy = false
+                            onAdded(res, addedId)
+                        }
+                    },
+                    enabled = !busy && remoteRef.trim().isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (busy) "Connecting…" else "Add & sync")
+                }
+            }
+        }
     }
 }
 

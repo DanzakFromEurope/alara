@@ -86,18 +86,57 @@ class WebDavSyncBackend(
         prefs.edit().clear().apply()
     }
 
+    suspend fun readUrl(url: String, username: String, password: String): String? = withContext(Dispatchers.IO) {
+        val conn = openConnectionWithCreds(url, "GET", username, password)
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        conn.disconnect()
+        when (code) {
+            in 200..299 -> text
+            404 -> null
+            else -> error("WebDAV GET HTTP $code: ${text.take(180)}")
+        }
+    }
+
+    suspend fun writeUrl(url: String, username: String, password: String, content: String) = withContext(Dispatchers.IO) {
+        val conn = openConnectionWithCreds(url, "PUT", username, password).apply {
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            doOutput = true
+            OutputStreamWriter(outputStream, Charsets.UTF_8).use { it.write(content) }
+        }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        conn.disconnect()
+        if (code !in 200..299) {
+            error("WebDAV PUT HTTP $code: ${text.take(180)}")
+        }
+    }
+
     private fun configuredUrl(): String? = prefs.getString(KEY_URL, null)?.takeIf { it.isNotBlank() }
 
-    private fun openConnection(url: String, method: String): HttpURLConnection {
+    private fun openConnection(url: String, method: String): HttpURLConnection =
+        openConnectionWithCreds(
+            url = url,
+            method = method,
+            username = prefs.getString(KEY_USERNAME, "").orEmpty(),
+            password = prefs.getString(KEY_PASSWORD, "").orEmpty(),
+        )
+
+    private fun openConnectionWithCreds(
+        url: String,
+        method: String,
+        username: String,
+        password: String,
+    ): HttpURLConnection {
         return (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             instanceFollowRedirects = true
             connectTimeout = 15_000
             readTimeout = 20_000
-            val user = prefs.getString(KEY_USERNAME, "").orEmpty()
-            val pass = prefs.getString(KEY_PASSWORD, "").orEmpty()
-            if (user.isNotBlank()) {
-                val creds = Base64.encodeToString("$user:$pass".toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            if (username.isNotBlank()) {
+                val creds = Base64.encodeToString("$username:$password".toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
                 setRequestProperty("Authorization", "Basic $creds")
             }
         }
