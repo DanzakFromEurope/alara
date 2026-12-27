@@ -15,5 +15,6 @@ captures/
 tools/mock-api/keys.local.json
 tools/mock-api/renders/
 data-authorisation-letter.md
+store-assets/
 *.jks
 *.keystore
