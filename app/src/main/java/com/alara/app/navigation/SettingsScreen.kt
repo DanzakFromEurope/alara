@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Spacer
@@ -110,6 +111,8 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var showHelpScreen by remember { mutableStateOf(false) }
+    var showDeveloperCard by remember { mutableStateOf(false) }
+    var versionTapCount by remember { mutableStateOf(0) }
     LaunchedEffect(viewModel.snackbar) {
         viewModel.snackbar?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -140,7 +143,25 @@ fun SettingsScreen(
                 item {
                     val scheme = MaterialTheme.colorScheme
                     Card(
-                        modifier = Modifier.padding(horizontal = 16.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp)
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = null,
+                                enabled = isDebug,
+                            ) {
+                                versionTapCount += 1
+                                if (versionTapCount >= 7) {
+                                    versionTapCount = 0
+                                    showDeveloperCard = !showDeveloperCard
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            if (showDeveloperCard) "Developer options enabled"
+                                            else "Developer options hidden",
+                                        )
+                                    }
+                                }
+                            },
                         shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
                         border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
@@ -238,7 +259,7 @@ fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
-                if (isDebug) {
+                if (isDebug && showDeveloperCard) {
                     item {
                         DeveloperCard(
                             apiBaseUrl = viewModel.apiBaseUrl,
