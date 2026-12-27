@@ -1,8 +1,8 @@
 # Alara — Family Garage for Škoda Connect
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Android-8.1%2B_(API_27)-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.5_%2B_Jetpack_Compose-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Platform](https://img.shields.io/badge/Android-8.1%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.5_%7C_Jetpack_Compose-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 
 **Alara** is an independent, open-source Android companion app built around the official **Škoda Connect Public API**. It brings an entire household's Škoda EV, PHEV, and ICE vehicles into a single multi-car garage with smart charging, local trip & carbon analytics, home screen widgets, and serverless multi-cloud sync & sharing.
 
