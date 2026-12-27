@@ -12,11 +12,11 @@
 
 ## Screenshots
 
-| Vehicle Dashboard (Light) | Vehicle Dashboard (RS Dark) | Smart Charging & Off-Peak |
-| :---: | :---: | :---: |
-| ![Vehicle Dashboard Light](docs/screenshots/01-vehicle-dashboard.png) | ![Vehicle Dashboard RS Dark](docs/screenshots/06-vehicle-dashboard-dark.png) | ![Smart Charging](docs/screenshots/02-smart-charging.png) |
+| Vehicle Dashboard (RS Dark) | Vehicle Dashboard (Light) | Smart Charging & Off-Peak | Fleet Overview |
+| :---: | :---: | :---: | :---: |
+| ![Vehicle Dashboard RS Dark](docs/screenshots/06-vehicle-dashboard-dark.png) | ![Vehicle Dashboard Light](docs/screenshots/01-vehicle-dashboard.png) | ![Smart Charging](docs/screenshots/02-smart-charging.png) | ![Fleet Overview](docs/screenshots/07-fleet-overview.png) |
 
-| EV Impact & Eco-Score | Family Garage | Multi-Cloud Sync & Sharing |
+| Driving Data & EV Impact | Family Garage | Smart Alerts & Multi-Cloud Sync |
 | :---: | :---: | :---: |
 | ![EV Impact](docs/screenshots/03-ev-impact-metrics.png) | ![Family Garage](docs/screenshots/04-family-garage.png) | ![Cloud Sync](docs/screenshots/05-cloud-sync-sharing.png) |
 
