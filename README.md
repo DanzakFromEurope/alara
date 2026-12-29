@@ -42,13 +42,17 @@
 ### Multi-Car Family Garage & Controls
 - **Unified multi-account garage:** Manage multiple Škoda vehicles across accounts with horizontal swipe switching and animated car transitions.
 - **Remote controls & custom Quick Actions:** Climate control, auxiliary heating/ventilation, start/stop charging, AC current limit, and long-press reorderable quick actions.
+- **Smart Climate Schedules:** Automated recurring departure pre-heating and cooling schedules per vehicle.
+- **Proactive Smart Alerts:** Timely notifications for unlocked cars left parked, completed charging sessions, low battery (< 15%), and expiring API keys.
 - **Home screen widgets:** 4×2 interactive widget and 2×2 compact widget that independently cycle across your cars.
 - **Live weather & parking map:** OSMDroid map with Saved Places geofences and Open-Meteo outside temperature.
 
-### Smart Charging & Energy Analytics
+### Smart Charging, Fleet & Energy Analytics
 - **Unified Charge Limit & Off-Peak Scheduling:** Named presets (`Daily 80%`, `Trip 100%`, `Storage 60%`) and Off-peak charging windows with optional *Home / Saved places only* geofencing — uses native API controls on newer EVs/PHEVs and Alara-managed background Start/Stop on older EVs (e.g. CitigoE iV).
+- **Fleet Overview:** Household-wide health & security summary, 30-day distance, energy/fuel & service totals, CO₂ saved, and side-by-side EV vs. petrol cost per 100 km.
 - **Local Trip & Efficiency Tracking:** Rebuilds trips, weekly kWh/100 km (or L/100 km) trends, and 35-day activity heatmaps from local odometer snapshots with plateau compaction.
 - **Dual-Tariff Pricing & EV / ICE Impact:** Peak/off-peak electricity rates (with all-day weekends), multi-currency travel conversion (ECB rates), CO₂ & tailpipe pollutant avoidance (NOx, PM2.5), battery carbon payback, and an **Eco-Score** with streaks & tiered badges.
+- **Service & Maintenance Logbook:** Per-car service history, notes, and multi-currency cost tracking, automatically synced across devices.
 
 ### Serverless Multi-Cloud Sync & Selective Sharing
 - **Zero central backend:** Sync directly to your own **Google Drive** (OAuth 2.0 PKCE, narrow `drive.file` scope), **Microsoft OneDrive** (OAuth 2.0 PKCE + Graph API), **WebDAV** (Nextcloud/OwnCloud/NAS), or a local file.
