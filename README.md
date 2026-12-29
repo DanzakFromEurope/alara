@@ -1,3 +1,5 @@
+![ALARA — Family Garage](docs/screenshots/feature-graphic.png)
+
 # Alara — Family Garage for Škoda Connect
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
