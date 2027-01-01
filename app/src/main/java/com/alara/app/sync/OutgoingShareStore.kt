@@ -18,6 +18,8 @@ data class OutgoingShare(
     val keyPassphrase: String? = null,
     /** Cached Google Drive file ID so subsequent syncs PATCH the same shared file (preserving share links!). */
     val driveFileId: String? = null,
+    /** Share link (Google Drive webViewLink / OneDrive webUrl) captured on last successful sync. */
+    val shareUrl: String? = null,
     val lastSyncEpochMs: Long? = null,
     val lastError: String? = null,
 )

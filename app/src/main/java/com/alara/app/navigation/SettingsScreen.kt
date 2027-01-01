@@ -5,6 +5,7 @@ import com.alara.core.ui.theme.AppIcons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,7 +27,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1202,7 +1206,7 @@ private fun CloudSyncCard(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1319,6 +1323,30 @@ private fun CloudSyncCard(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.End,
                                     ) {
+                                        share.shareUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                                            androidx.compose.material3.TextButton(
+                                                onClick = {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(Intent.ACTION_VIEW, Uri.parse(url)),
+                                                        )
+                                                    }.onFailure { onSnackbar("Could not open share link") }
+                                                },
+                                            ) {
+                                                Text("Open link")
+                                            }
+                                            androidx.compose.material3.TextButton(
+                                                onClick = {
+                                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                                    clipboard?.setPrimaryClip(
+                                                        ClipData.newPlainText(share.label, url),
+                                                    )
+                                                    onSnackbar("Share link copied to clipboard")
+                                                },
+                                            ) {
+                                                Text("Copy link")
+                                            }
+                                        }
                                         androidx.compose.material3.TextButton(
                                             onClick = {
                                                 scope.launch {
@@ -1575,6 +1603,7 @@ private fun CloudSyncCard(
             title = if (status.isFileEncrypted) "Change file password" else "Password-protect sync file",
             description = "Encrypts the entire alara-sync.json file with AES-256-GCM before uploading. Anyone sharing this file will need the same password in Alara.",
             confirmLabel = "Save & sync",
+            requireConfirmation = true,
             secondaryLabel = if (status.isFileEncrypted) "Remove password" else null,
             onSecondary = if (status.isFileEncrypted) {
                 {
@@ -1621,6 +1650,7 @@ private fun CloudSyncCard(
             title = "Encrypt API keys in sync file",
             description = "Choose a passphrase to encrypt your Škoda API keys with AES-256-GCM before saving them to the cloud file. Keys are never stored in plaintext.",
             confirmLabel = "Encrypt & sync",
+            requireConfirmation = true,
             onDismiss = { showExportPassDialog = false },
             onConfirm = { pass ->
                 showExportPassDialog = false
@@ -1666,8 +1696,12 @@ internal fun CreateOutgoingShareSheet(
     var label by remember { mutableStateOf(initialLabel) }
     var readOnly by remember { mutableStateOf(true) }
     var keyPassphrase by remember { mutableStateOf("") }
+    var keyPassphraseConfirm by remember { mutableStateOf("") }
     var filePassphrase by remember { mutableStateOf("") }
+    var filePassphraseConfirm by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    val keyPassMismatch = keyPassphraseConfirm.isNotEmpty() && keyPassphraseConfirm != keyPassphrase
+    val filePassMismatch = filePassphraseConfirm.isNotEmpty() && filePassphraseConfirm != filePassphrase
 
     LaunchedEffect(Unit) {
         cars = manager.availableCarsForSharing()
@@ -1700,7 +1734,17 @@ internal fun CreateOutgoingShareSheet(
             )
             Hairline()
             Text(
-                "Creates a dedicated file inside Alara/ on your connected cloud and keeps it updated automatically. Share that file in Google Drive or OneDrive with the recipient.",
+                "Creates a dedicated file inside Alara/ on your connected cloud and keeps it updated automatically.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Text(
+                "OneDrive: open the file in OneDrive → Share → invite the recipient by email (it appears automatically under their Settings → Shared cars from others → + Add).",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Text(
+                "Google Drive: open the file in Google Drive → Share → copy the link and send it to the recipient to paste in + Add.",
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
@@ -1786,24 +1830,54 @@ internal fun CreateOutgoingShareSheet(
             )
 
             if (!readOnly) {
-                com.alara.core.ui.components.AppOutlinedTextField(
+                PasswordField(
                     value = keyPassphrase,
                     onValueChange = { keyPassphrase = it },
-                    label = { Text("API keys passphrase (min 4 chars)") },
-                    singleLine = true,
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    label = "API keys passphrase (min 4 chars)",
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PasswordField(
+                        value = keyPassphraseConfirm,
+                        onValueChange = { keyPassphraseConfirm = it },
+                        label = "Confirm API keys passphrase",
+                        isError = keyPassMismatch,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (keyPassMismatch) {
+                        Text(
+                            "Passphrases don't match",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.error,
+                        )
+                    }
+                }
             }
 
-            com.alara.core.ui.components.AppOutlinedTextField(
+            PasswordField(
                 value = filePassphrase,
                 onValueChange = { filePassphrase = it },
-                label = { Text("Optional file password (encrypt whole file)") },
-                singleLine = true,
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                label = "Optional file password (encrypt whole file)",
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (filePassphrase.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PasswordField(
+                        value = filePassphraseConfirm,
+                        onValueChange = { filePassphraseConfirm = it },
+                        label = "Confirm file password",
+                        isError = filePassMismatch,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (filePassMismatch) {
+                        Text(
+                            "Passwords don't match",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.error,
+                        )
+                    }
+                }
+            }
 
             Spacer(Modifier.height(4.dp))
             Row(
@@ -1828,7 +1902,9 @@ internal fun CreateOutgoingShareSheet(
                             onCreated(res.message)
                         }
                     },
-                    enabled = !busy && selectedVins.isNotEmpty() && (readOnly || keyPassphrase.length >= 4),
+                    enabled = !busy && selectedVins.isNotEmpty() &&
+                        (readOnly || (keyPassphrase.length >= 4 && keyPassphrase == keyPassphraseConfirm)) &&
+                        (filePassphrase.isEmpty() || filePassphrase == filePassphraseConfirm),
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(if (busy) "Publishing…" else "Create & publish")
@@ -1920,7 +1996,8 @@ private fun AddLinkedSourceSheet(
             com.alara.core.ui.components.AppOutlinedTextField(
                 value = label,
                 onValueChange = { label = it },
-                label = { Text("Label (e.g. Parents' Octavia)") },
+                label = { Text("Source name (e.g. Dad's garage)") },
+                supportingText = { Text("Only labels this shared source — each car keeps its own name") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1946,7 +2023,7 @@ private fun AddLinkedSourceSheet(
                                 Surface(
                                     onClick = {
                                         remoteRef = item.remoteRef
-                                        if (label.isBlank()) label = item.ownerName ?: item.name.removeSuffix(".json")
+                                        if (label.isBlank()) label = item.name.removeSuffix(".json")
                                     },
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (picked) scheme.primaryContainer else scheme.surfaceContainerLow,
@@ -2008,12 +2085,10 @@ private fun AddLinkedSourceSheet(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    com.alara.core.ui.components.AppOutlinedTextField(
+                    PasswordField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("Password (optional)") },
-                        singleLine = true,
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        label = "Password (optional)",
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -2210,6 +2285,39 @@ private fun WebDavConfigSheet(
     }
 }
 
+/** AppOutlinedTextField with a show/hide eye toggle for passphrase & password inputs. */
+@Composable
+private fun PasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false,
+) {
+    var visible by remember { mutableStateOf(false) }
+    com.alara.core.ui.components.AppOutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        singleLine = true,
+        isError = isError,
+        visualTransformation = if (visible) {
+            androidx.compose.ui.text.input.VisualTransformation.None
+        } else {
+            androidx.compose.ui.text.input.PasswordVisualTransformation()
+        },
+        trailingIcon = {
+            androidx.compose.material3.IconButton(onClick = { visible = !visible }) {
+                Icon(
+                    if (visible) AppIcons.VisibilityOff else AppIcons.Visibility,
+                    contentDescription = if (visible) "Hide password" else "Show password",
+                )
+            }
+        },
+        modifier = modifier,
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PassphraseDialog(
@@ -2218,12 +2326,15 @@ private fun PassphraseDialog(
     confirmLabel: String,
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
+    requireConfirmation: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
     var pass by remember { mutableStateOf("") }
+    var confirmPass by remember { mutableStateOf("") }
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val passMismatch = requireConfirmation && confirmPass.isNotEmpty() && confirmPass != pass
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -2263,14 +2374,30 @@ private fun PassphraseDialog(
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
-            com.alara.core.ui.components.AppOutlinedTextField(
+            PasswordField(
                 value = pass,
                 onValueChange = { pass = it },
-                label = { Text("Passphrase") },
-                singleLine = true,
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                label = "Passphrase",
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (requireConfirmation) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PasswordField(
+                        value = confirmPass,
+                        onValueChange = { confirmPass = it },
+                        label = "Confirm passphrase",
+                        isError = passMismatch,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (passMismatch) {
+                        Text(
+                            "Passphrases don't match",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.error,
+                        )
+                    }
+                }
+            }
 
             Spacer(Modifier.height(4.dp))
             if (secondaryLabel != null && onSecondary != null) {
@@ -2293,7 +2420,11 @@ private fun PassphraseDialog(
                 }
                 Button(
                     onClick = { onConfirm(pass) },
-                    enabled = pass.length >= 4,
+                    enabled = if (requireConfirmation) {
+                        pass.length >= 4 && pass == confirmPass
+                    } else {
+                        pass.length >= 4
+                    },
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(confirmLabel)

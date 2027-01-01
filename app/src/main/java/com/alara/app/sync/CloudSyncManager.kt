@@ -256,7 +256,7 @@ class CloudSyncManager(
 
         val source = LinkedSyncSource(
             id = "link_${System.currentTimeMillis()}",
-            label = label.trim().ifBlank { "Shared car" },
+            label = label.trim().ifBlank { "Shared garage" },
             providerType = providerType,
             remoteRef = normalizedRef,
             username = username.trim(),
@@ -287,11 +287,18 @@ class CloudSyncManager(
             ?: return@withContext SyncResult(false, "Linked source not found")
 
         try {
-            val remoteRaw = when (source.providerType) {
-                SyncProviderType.GOOGLE_DRIVE -> googleDriveBackend.readFileById(source.remoteRef)
-                SyncProviderType.ONEDRIVE -> oneDriveBackend.readLinkedFile(source.remoteRef)
-                SyncProviderType.WEBDAV -> webDavBackend.readUrl(source.remoteRef, source.username, source.password)
-                SyncProviderType.LOCAL_SAF -> null
+            val remoteRaw = try {
+                when (source.providerType) {
+                    SyncProviderType.GOOGLE_DRIVE -> googleDriveBackend.readFileById(source.remoteRef)
+                    SyncProviderType.ONEDRIVE -> oneDriveBackend.readLinkedFile(source.remoteRef)
+                    SyncProviderType.WEBDAV -> webDavBackend.readUrl(source.remoteRef, source.username, source.password)
+                    SyncProviderType.LOCAL_SAF -> null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val detail = e.message?.takeIf { it.isNotBlank() } ?: "could not reach shared file"
+                return@withContext updateLinkedError(source, "Download failed: $detail")
             } ?: return@withContext updateLinkedError(source, "Shared file not found or empty")
 
             var activePass = source.filePassphrase
@@ -378,7 +385,8 @@ class CloudSyncManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            updateLinkedError(source, "Sync failed: ${e.message ?: "could not reach shared file"}")
+            val detail = e.message?.takeIf { it.isNotBlank() } ?: "could not reach shared file"
+            updateLinkedError(source, "Sync failed: $detail")
         }
     }
 
@@ -514,16 +522,20 @@ class CloudSyncManager(
             }
 
             var newDriveId = share.driveFileId
+            var newShareUrl = share.shareUrl
             when (provider) {
                 SyncProviderType.GOOGLE_DRIVE -> {
-                    newDriveId = googleDriveBackend.writeNamedFileInAlaraFolder(
+                    val ref = googleDriveBackend.writeNamedFileInAlaraFolder(
                         fileName = share.fileName,
                         existingFileId = share.driveFileId,
                         content = wireContent,
                     )
+                    newDriveId = ref.id
+                    if (ref.webViewLink != null) newShareUrl = ref.webViewLink
                 }
                 SyncProviderType.ONEDRIVE -> {
-                    oneDriveBackend.writeNamedFileInAlaraFolder(share.fileName, wireContent)
+                    val webUrl = oneDriveBackend.writeNamedFileInAlaraFolder(share.fileName, wireContent)
+                    if (webUrl != null) newShareUrl = webUrl
                 }
                 SyncProviderType.WEBDAV -> {
                     webDavBackend.writeSiblingFile(share.fileName, wireContent)
@@ -538,6 +550,7 @@ class CloudSyncManager(
 
             val updated = share.copy(
                 driveFileId = newDriveId,
+                shareUrl = newShareUrl,
                 lastSyncEpochMs = System.currentTimeMillis(),
                 lastError = null,
             )

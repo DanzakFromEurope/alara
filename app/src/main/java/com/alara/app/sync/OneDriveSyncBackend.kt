@@ -201,18 +201,19 @@ class OneDriveSyncBackend(
         Unit
     }
 
-    /** Creates or updates a named JSON file inside the visible `Alara` folder in OneDrive. */
-    suspend fun writeNamedFileInAlaraFolder(fileName: String, content: String) = withContext(Dispatchers.IO) {
+    /** Creates or updates a named JSON file inside the visible `Alara` folder in OneDrive.
+     * Returns the uploaded DriveItem's `webUrl` so the owner can open/copy the share link. */
+    suspend fun writeNamedFileInAlaraFolder(fileName: String, content: String): String? = withContext(Dispatchers.IO) {
         val token = ensureAccessToken()
         val url = "${graphBase()}/me/drive/root:/$FOLDER_NAME/$fileName:/content"
-        httpRequest(
+        val respJson = httpRequest(
             method = "PUT",
             url = url,
             bearerToken = token,
             contentType = "application/json; charset=UTF-8",
             body = content,
         )
-        Unit
+        gson.fromJson(respJson, DriveItemRef::class.java)?.webUrl
     }
 
     private fun resolveLinkedContentUrl(remoteRef: String): String {
@@ -320,6 +321,7 @@ class OneDriveSyncBackend(
         @SerializedName("expires_in") val expiresIn: Long? = null,
     )
 
+    private data class DriveItemRef(val webUrl: String? = null)
     private data class SharedListResponse(val value: List<SharedItemDto>? = null)
     private data class SharedItemDto(
         val id: String? = null,
@@ -347,7 +349,7 @@ class OneDriveSyncBackend(
 
         private const val AUTH_ENDPOINT = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
         private const val TOKEN_ENDPOINT = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
-        private const val SCOPES = "Files.ReadWrite offline_access"
+        private const val SCOPES = "Files.ReadWrite Files.Read.All offline_access"
         private const val GRAPH_BASE = "https://graph.microsoft.com/v1.0"
         private const val FOLDER_NAME = "Alara"
         private const val FILE_NAME = "alara-sync.json"
