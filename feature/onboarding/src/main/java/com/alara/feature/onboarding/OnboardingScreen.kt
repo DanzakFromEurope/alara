@@ -153,9 +153,12 @@ fun OnboardingScreen(
                 state.parsedVins.any { !VinValidator.isValid(it) }
             AppOutlinedTextField(
                 value = state.vinsText,
-                onValueChange = viewModel::onVinsChange,
-                label = { Text("Vehicle VIN(s)") },
-                placeholder = { Text("Comma or newline separated") },
+                onValueChange = { viewModel.onVinsChange(it.uppercase()) },
+                label = { Text("Vehicle VIN") },
+                placeholder = { Text("17-character VIN") },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters,
+                ),
                 isError = vinLooksWrong,
                 supportingText = {
                     Text(

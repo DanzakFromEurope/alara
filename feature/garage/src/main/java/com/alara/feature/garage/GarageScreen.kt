@@ -22,7 +22,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -30,6 +33,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import com.alara.core.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -140,7 +144,12 @@ fun GarageScreen(
             )
         }
         renamingAccount?.let { account ->
+            val isCloudViewOnly = account.id.startsWith("cloud_") || account.label.endsWith(" (Cloud)")
+            val isLinkedShared = account.vehicleVins.any { it in linkedSharedVins }
+            val canUpgradeKey = isCloudViewOnly && !isLinkedShared
             var text by remember(account.id) { mutableStateOf(account.label) }
+            var apiKeyText by remember(account.id) { mutableStateOf("") }
+            var confirmRemove by remember(account.id) { mutableStateOf(false) }
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
                 onDismissRequest = { renamingAccount = null },
@@ -168,7 +177,7 @@ fun GarageScreen(
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            "Rename account",
+                            "Edit car",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
@@ -184,6 +193,17 @@ fun GarageScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
+                    if (canUpgradeKey) {
+                        AppOutlinedTextField(
+                            value = apiKeyText,
+                            onValueChange = { apiKeyText = it },
+                            label = { Text("Add API key (optional)") },
+                            placeholder = { Text("Paste Škoda Connect API key for full control") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
                     Spacer(Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -197,7 +217,11 @@ fun GarageScreen(
                         }
                         Button(
                             onClick = {
-                                viewModel.renameAccount(account.id, text)
+                                if (canUpgradeKey && apiKeyText.isNotBlank()) {
+                                    viewModel.upgradeCloudAccount(account.id, apiKeyText, text)
+                                } else {
+                                    viewModel.renameAccount(account.id, text)
+                                }
                                 renamingAccount = null
                             },
                             modifier = Modifier.weight(1f),
@@ -205,7 +229,50 @@ fun GarageScreen(
                             Text("Save")
                         }
                     }
+
+                    TextButton(
+                        onClick = { confirmRemove = true },
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    ) {
+                        Text("Remove car")
+                    }
                 }
+            }
+
+            if (confirmRemove) {
+                AlertDialog(
+                    onDismissRequest = { confirmRemove = false },
+                    shape = RoundedCornerShape(24.dp),
+                    title = { Text("Remove car?") },
+                    text = {
+                        Text(
+                            "Remove \"${account.label}\" from this device? Your synced trip history, " +
+                                "service logbook, and costs remain safe in your cloud backup.",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                confirmRemove = false
+                                renamingAccount = null
+                                viewModel.removeAccount(account.id)
+                            },
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                        ) {
+                            Text("Remove")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmRemove = false }) {
+                            Text("Cancel")
+                        }
+                    },
+                )
             }
         }
     }

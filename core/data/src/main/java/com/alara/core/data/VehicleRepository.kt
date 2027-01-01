@@ -442,10 +442,22 @@ class VehicleRepository(
         vins: List<String>,
         keyExpiresAtEpochMs: Long? = null,
     ): Account = withContext(dispatchers.io) {
+        val normalizedVins = vins.map { VinValidator.normalize(it) }.distinct()
+        val normalizedSet = normalizedVins.toSet()
+        // Automatically replace any cloud-only (no API key) placeholder account for the same VIN(s)
+        val existingCloudPlaceholders = accountStore.accounts.first().filter { existing ->
+            (existing.id.startsWith("cloud_") || existing.label.endsWith(" (Cloud)")) &&
+                keyStore.getApiKey(existing.id).isNullOrBlank() &&
+                existing.vehicleVins.isNotEmpty() &&
+                existing.vehicleVins.all { VinValidator.normalize(it) in normalizedSet }
+        }
+        existingCloudPlaceholders.forEach { old ->
+            accountStore.removeAccount(old.id)
+        }
         val account = Account(
             id = UUID.randomUUID().toString(),
             label = label.ifBlank { "Skoda car" },
-            vehicleVins = vins.map { VinValidator.normalize(it) }.distinct(),
+            vehicleVins = normalizedVins,
             createdAtEpochMs = System.currentTimeMillis(),
             keyExpiresAtEpochMs = keyExpiresAtEpochMs,
         )
@@ -454,6 +466,22 @@ class VehicleRepository(
         apiByAccount["${account.id}|${settingsStore.apiBaseUrl.first()}"] =
             apiFactory.create(apiKey.trim(), settingsStore.apiBaseUrl.first())
         account
+    }
+
+    /** Upgrades a view-only cloud placeholder account in-place by attaching a real API key. */
+    suspend fun upgradeCloudAccount(
+        accountId: String,
+        apiKey: String,
+        newLabel: String,
+    ) = withContext(dispatchers.io) {
+        val old = accountStore.accounts.first().find { it.id == accountId } ?: return@withContext
+        val cleanedLabel = newLabel.trim().removeSuffix(" (Cloud)").ifBlank { "Skoda car" }
+        addAccount(
+            label = cleanedLabel,
+            apiKey = apiKey,
+            vins = old.vehicleVins,
+            keyExpiresAtEpochMs = old.keyExpiresAtEpochMs,
+        )
     }
 
     suspend fun renameAccount(accountId: String, label: String) = withContext(dispatchers.io) {

@@ -70,6 +70,14 @@ class GarageViewModel(
     fun renameAccount(accountId: String, label: String) {
         viewModelScope.launch { repository.renameAccount(accountId, label) }
     }
+
+    fun removeAccount(accountId: String) {
+        viewModelScope.launch { repository.removeAccount(accountId) }
+    }
+
+    fun upgradeCloudAccount(accountId: String, apiKey: String, label: String) {
+        viewModelScope.launch { repository.upgradeCloudAccount(accountId, apiKey, label) }
+    }
 }
 
 data class GarageState(
