@@ -10,5 +10,8 @@
 -keep class com.alara.core.network.ApiErrors$ProblemDto { *; }
 -keep class com.alara.core.storage.** { *; }
 -keep class com.alara.app.sync.** { *; }
+-keep class com.alara.app.data.** { *; }
+-keep class com.alara.app.navigation.SavedPlace { *; }
+-keep class com.alara.app.navigation.ServiceEntry { *; }
 -keep class com.alara.core.data.WeatherClient$OpenMeteoResponse { *; }
 -keep class com.alara.core.data.WeatherClient$Current { *; }
