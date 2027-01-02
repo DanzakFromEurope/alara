@@ -248,6 +248,7 @@ fun HeroPanel(
                 if (pills.isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
                     FlowRow(
+                        modifier = if (renderUrl != null) Modifier.padding(end = 164.dp) else Modifier,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
