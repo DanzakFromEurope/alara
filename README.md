@@ -119,6 +119,25 @@ ONEDRIVE_CLIENT_ID=<your-entra-public-client-id>
 
 ---
 
+## Install & Try Alara
+
+- **Google Play (Closed Testing):**
+  1. Join the open testers group: [alara-testers@googlegroups.com](https://groups.google.com/g/alara-testers)
+  2. Opt in and install from Google Play: [Join Closed Testing](https://play.google.com/apps/testing/cc.cybercake.alara)
+- **Direct APK (Android 8.1+ / API 27+):**
+  Download the latest signed APK from [GitHub Releases](https://github.com/DanzakFromEurope/alara/releases/latest) (includes a daily update check in Settings).
+
+---
+
+## Developer & Demo Mode
+
+Want to preview Alara without a Škoda Connect API key or cloud account?
+- Open **Settings** and tap the **Alara Version** card **7 times** to unlock **Developer settings**.
+- Tap **Load demo garage** to populate 3 offline demo vehicles with interactive local controls (Climate, Charging, Charge Limit), 30-day trip & efficiency history, Fleet Overview, and tire replacement reminders.
+- Tap **Exit demo mode** anytime to cleanly remove all demo data (demo vehicles are always excluded from Cloud Sync).
+
+---
+
 ## Privacy & License
 
 - **Privacy Policy:** [docs/privacy.html](docs/privacy.html) — zero analytics, zero ads, zero developer servers.
