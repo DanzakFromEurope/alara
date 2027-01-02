@@ -617,10 +617,11 @@ fun DrivingCarStage(
             val bmpH = art.image.height.toFloat().coerceAtLeast(1f)
             val aspect = bmpW / bmpH
 
-            // Size the tightly-cropped car boldly so its front 2/3 fills ~88% of the screen
-            // width (MySkoda style), with the rear 1/3 cropped off the right edge at rest.
+            // On large screens (tablets >= 600dp), show the full car centered with comfortable
+            // margins instead of the phone's 2/3rds side-crop.
+            val isWideStage = maxWidth >= 600.dp
             val maxCarHeight = stageHeightPx * 0.88f
-            val targetCarWidth = stageWidthPx * 1.32f
+            val targetCarWidth = if (isWideStage) stageWidthPx * 0.78f else stageWidthPx * 1.32f
             var drawW = targetCarWidth
             var drawH = drawW / aspect
             if (drawH > maxCarHeight) {
@@ -628,9 +629,13 @@ fun DrivingCarStage(
                 drawW = drawH * aspect
             }
 
-            // Resting X: show ~2/3 of long estates (Octavia) while aligning shorter hatchbacks
-            // (Citigo) to the same ~14% left nose margin so there's no awkward empty space in front.
-            val restLeftX = (stageWidthPx - drawW * (2f / 3f)).coerceAtMost(stageWidthPx * 0.14f)
+            // Resting X: centered on tablets; on phones show ~2/3 of long estates while aligning
+            // shorter hatchbacks to ~14% left nose margin.
+            val restLeftX = if (isWideStage) {
+                (stageWidthPx - drawW) * 0.5f
+            } else {
+                (stageWidthPx - drawW * (2f / 3f)).coerceAtMost(stageWidthPx * 0.14f)
+            }
             val offRightX = stageWidthPx + drawW * 0.05f
             val offLeftX = -drawW * 1.05f
 
