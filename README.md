@@ -142,3 +142,4 @@ Want to preview Alara without a Škoda Connect API key or cloud account?
 
 - **Privacy Policy:** [docs/privacy.html](docs/privacy.html) — zero analytics, zero ads, zero developer servers.
 - **License:** Licensed under the [Apache License 2.0](LICENSE).
+- **Development:** Built with Kotlin, Jetpack Compose, and AI-assisted development workflows — architecture, product design, API integration, testing, and Google Play publishing managed end-to-end.
