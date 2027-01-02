@@ -161,7 +161,7 @@ object DemoModeManager {
             vin = vin,
             name = "Nimble Citigo iV",
             licensePlate = "1AB 2345",
-            renderUrl = "android.resource://${com.alara.app.BuildConfig.APPLICATION_ID}/drawable/demo_car_citigo",
+            renderUrl = "android.resource://${com.alara.app.BuildConfig.APPLICATION_ID}/${com.alara.app.R.drawable.demo_car_citigo}",
             status = StatusSection(
                 overall = mapOf("overall" to "OK"),
                 detail = emptyMap(),
@@ -281,7 +281,7 @@ object DemoModeManager {
             vin = vin,
             name = "Silent Octavia iV",
             licensePlate = "2PC 4821",
-            renderUrl = "android.resource://${com.alara.app.BuildConfig.APPLICATION_ID}/drawable/demo_car_octavia_iv",
+            renderUrl = "android.resource://${com.alara.app.BuildConfig.APPLICATION_ID}/${com.alara.app.R.drawable.demo_car_octavia_iv}",
             status = StatusSection(
                 overall = mapOf("overall" to "OK"),
                 detail = emptyMap(),
@@ -413,7 +413,7 @@ object DemoModeManager {
             vin = vin,
             name = "Growling Octavia",
             licensePlate = "3BR 9077",
-            renderUrl = "android.resource://${com.alara.app.BuildConfig.APPLICATION_ID}/drawable/demo_car_octavia",
+            renderUrl = "android.resource://${com.alara.app.BuildConfig.APPLICATION_ID}/${com.alara.app.R.drawable.demo_car_octavia}",
             status = StatusSection(
                 overall = mapOf("overall" to "OK"),
                 detail = emptyMap(),
