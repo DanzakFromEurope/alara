@@ -1141,7 +1141,7 @@ private fun CloudSyncCard(
                     onClick = { showWebDavDialog = true },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Connect WebDAV (Nextcloud / NAS)", maxLines = 1, softWrap = false)
+                    Text("Connect WebDAV (NAS)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(
@@ -1152,13 +1152,13 @@ private fun CloudSyncCard(
                         onClick = { createLauncher.launch("alara-sync.json") },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Create local file", maxLines = 1, softWrap = false)
+                        Text("Create file", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     androidx.compose.material3.OutlinedButton(
                         onClick = { openLauncher.launch(arrayOf("application/json", "*/*")) },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Open local file", maxLines = 1, softWrap = false)
+                        Text("Open file", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             } else {
