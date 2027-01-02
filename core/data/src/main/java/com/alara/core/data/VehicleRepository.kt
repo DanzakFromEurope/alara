@@ -3,7 +3,9 @@ package com.alara.core.data
 import com.alara.core.common.AppDispatchers
 import com.alara.core.common.parseEpochMs
 import com.alara.core.model.Account
+import com.alara.core.model.AcSection
 import com.alara.core.model.ApiException
+import com.alara.core.model.AuxHeatingSection
 import com.alara.core.model.CachedVehicle
 import com.alara.core.model.CommandOutcome
 import com.alara.core.model.ProblemTypes
@@ -17,6 +19,7 @@ import com.alara.core.model.VehicleInfo
 import com.alara.core.model.VehicleLoadResult
 import com.alara.core.model.VehicleSpec
 import com.alara.core.model.VehicleState
+import com.alara.core.model.VentilationSection
 import com.alara.core.model.VinValidator
 import com.alara.core.network.ApiErrors
 import com.alara.core.network.SkodaApi
@@ -357,11 +360,22 @@ class VehicleRepository(
      */
     suspend fun sendCommand(account: Account, rawVin: String, command: VehicleCommand): CommandOutcome =
         withContext(dispatchers.io) {
+            val vin = VinValidator.normalize(rawVin)
+            // Offline demo garage (demo_* accounts): never call the network — apply the
+            // command to the cached state locally so demo cars have working controls.
+            if (isDemoAccount(account.id)) {
+                return@withContext if (applyDemoCommand(vin, command)) {
+                    CommandOutcome.Accepted
+                } else {
+                    CommandOutcome.Rejected(
+                        ApiException(404, null, "Demo car $vin is not in the local cache"),
+                    )
+                }
+            }
             val apiKey = keyStore.getApiKey(account.id)
                 ?: return@withContext CommandOutcome.Rejected(
                     ApiException(401, ProblemTypes.API_KEY_EXPIRED, "No API key stored for this account")
                 )
-            val vin = VinValidator.normalize(rawVin)
             val api = apiFor(account.id, apiKey)
             try {
                 val response = when (command) {
@@ -448,6 +462,163 @@ class VehicleRepository(
             }
         }
 
+    /**
+     * Applies [command] to a demo car's cached state in place (no network), mirroring what
+     * the real car would report back a few seconds after accepting the command. Returns
+     * false when the VIN is not in the local cache.
+     */
+    private suspend fun applyDemoCommand(vin: String, command: VehicleCommand): Boolean {
+        val cached = cacheStore.cache.first()[vin] ?: return false
+        val now = System.currentTimeMillis()
+        val s = cached.state
+        val updated = when (command) {
+            is VehicleCommand.StartCharging -> {
+                val c = s.charging
+                s.copy(
+                    charging = c?.copy(
+                        state = "CHARGING",
+                        chargePowerInKw = c.chargePowerInKw?.takeIf { it > 0.0 } ?: 3.6,
+                        chargingRateInKmPerHour = c.chargingRateInKmPerHour ?: 25.0,
+                        remainingTimeToFullInMinutes = c.remainingTimeToFullInMinutes ?: 90,
+                        fullyChargedAtEpochMs = now + 90 * 60_000L,
+                        plugConnectionState = "CONNECTED",
+                        plugLockState = "LOCKED",
+                        capturedAtEpochMs = now,
+                    ),
+                    fetchedAtEpochMs = now,
+                )
+            }
+            is VehicleCommand.StopCharging -> s.copy(
+                charging = s.charging?.copy(
+                    state = "READY_FOR_CHARGING",
+                    chargePowerInKw = null,
+                    chargingRateInKmPerHour = null,
+                    remainingTimeToFullInMinutes = null,
+                    fullyChargedAtEpochMs = null,
+                    plugLockState = "UNLOCKED",
+                    capturedAtEpochMs = now,
+                ),
+                fetchedAtEpochMs = now,
+            )
+            is VehicleCommand.SetChargingLimit -> s.copy(
+                charging = s.charging?.copy(
+                    targetSocInPercent = command.targetSocInPercent,
+                    capturedAtEpochMs = now,
+                ),
+                fetchedAtEpochMs = now,
+            )
+            is VehicleCommand.SetChargingCurrent -> s.copy(
+                charging = s.charging?.copy(
+                    maxChargeCurrentAc = command.chargingCurrent,
+                    maxChargeCurrentAcAmpere = command.maxChargingCurrentAmpere,
+                    capturedAtEpochMs = now,
+                ),
+                fetchedAtEpochMs = now,
+            )
+            is VehicleCommand.SetChargeMode -> s.copy(
+                charging = s.charging?.copy(
+                    preferredChargeMode = command.chargeMode,
+                    capturedAtEpochMs = now,
+                ),
+                fetchedAtEpochMs = now,
+            )
+            is VehicleCommand.SetChargingProfileTargetSoc -> {
+                val profiles = s.chargingProfiles
+                if (profiles == null) {
+                    s.copy(fetchedAtEpochMs = now)
+                } else {
+                    s.copy(
+                        chargingProfiles = profiles.copy(
+                            profiles = profiles.profiles.map { p ->
+                                if (p.id?.toLong() == command.profileId) {
+                                    p.copy(targetSocInPercent = command.targetSocInPercent)
+                                } else {
+                                    p
+                                }
+                            },
+                            capturedAtEpochMs = now,
+                        ),
+                        fetchedAtEpochMs = now,
+                    )
+                }
+            }
+            is VehicleCommand.StartAirConditioning -> s.copy(
+                airConditioning = (s.airConditioning ?: AcSection(
+                    state = null,
+                    targetTemperatureCelsius = null,
+                    reachEstimateEpochMs = null,
+                    withoutExternalPower = null,
+                    atUnlock = null,
+                    windowHeatingEnabled = null,
+                    windowHeatingFront = null,
+                    windowHeatingRear = null,
+                    capturedAtEpochMs = null,
+                )).copy(
+                    state = "ON",
+                    targetTemperatureCelsius = command.targetTemperatureCelsius,
+                    withoutExternalPower = command.withoutExternalPower,
+                    reachEstimateEpochMs = now + 20 * 60_000L,
+                    capturedAtEpochMs = now,
+                ),
+                fetchedAtEpochMs = now,
+            )
+            is VehicleCommand.StopAirConditioning -> s.copy(
+                airConditioning = s.airConditioning?.copy(
+                    state = "OFF",
+                    reachEstimateEpochMs = null,
+                    capturedAtEpochMs = now,
+                ),
+                fetchedAtEpochMs = now,
+            )
+            is VehicleCommand.StartAuxiliaryHeating -> s.copy(
+                auxiliaryHeating = (s.auxiliaryHeating ?: AuxHeatingSection(
+                    state = null,
+                    startMode = null,
+                    durationInSeconds = null,
+                    targetTemperatureCelsius = null,
+                    reachEstimateEpochMs = null,
+                    capturedAtEpochMs = null,
+                )).copy(
+                    state = "ON",
+                    startMode = command.startMode,
+                    durationInSeconds = command.durationInSeconds?.toLong(),
+                    targetTemperatureCelsius = command.targetTemperatureCelsius,
+                    reachEstimateEpochMs = now + 20 * 60_000L,
+                    capturedAtEpochMs = now,
+                ),
+                fetchedAtEpochMs = now,
+            )
+            is VehicleCommand.StopAuxiliaryHeating -> s.copy(
+                auxiliaryHeating = s.auxiliaryHeating?.copy(
+                    state = "OFF",
+                    reachEstimateEpochMs = null,
+                    capturedAtEpochMs = now,
+                ),
+                fetchedAtEpochMs = now,
+            )
+            is VehicleCommand.StartActiveVentilation -> s.copy(
+                activeVentilation = (s.activeVentilation ?: VentilationSection(
+                    state = null,
+                    durationInSeconds = null,
+                    capturedAtEpochMs = null,
+                )).copy(
+                    state = "ON",
+                    capturedAtEpochMs = now,
+                ),
+                fetchedAtEpochMs = now,
+            )
+            is VehicleCommand.StopActiveVentilation -> s.copy(
+                activeVentilation = s.activeVentilation?.copy(
+                    state = "OFF",
+                    capturedAtEpochMs = now,
+                ),
+                fetchedAtEpochMs = now,
+            )
+        }
+        cacheStore.put(CachedVehicle(updated))
+        return true
+    }
+
     private fun parseQuota(headers: Headers): RateLimitInfo? {
         val limit = headers["RateLimit-Limit"]?.toIntOrNull() ?: return null
         val remaining = headers["RateLimit-Remaining"]?.toIntOrNull() ?: return null
@@ -527,6 +698,12 @@ class VehicleRepository(
 
     /** Returns `vin -> apiKey` for accounts with a local API key (used ONLY for passphrase-encrypted export). */
     fun hasApiKey(accountId: String): Boolean = !keyStore.getApiKey(accountId).isNullOrBlank()
+
+    /** True for offline demo-garage accounts, which get full local control without an API key. */
+    fun isDemoAccount(accountId: String): Boolean = accountId.startsWith(DEMO_ACCOUNT_PREFIX)
+
+    /** True when this account may send remote commands: a stored API key or a demo account. */
+    fun hasFullControl(accountId: String): Boolean = isDemoAccount(accountId) || hasApiKey(accountId)
 
     suspend fun exportApiKeysByVin(): Map<String, String> = withContext(dispatchers.io) {
         val out = LinkedHashMap<String, String>()
@@ -629,3 +806,6 @@ private fun VehicleState.toInfo(accountId: String) = VehicleInfo(
     accountId = accountId,
     fetchedAtEpochMs = fetchedAtEpochMs,
 )
+
+/** Account-id prefix of the offline demo garage (owned by the app module's DemoModeManager). */
+private const val DEMO_ACCOUNT_PREFIX = "demo_"

@@ -44,7 +44,7 @@ class VehicleViewModel(
                 state = state.copy(
                     quota = account?.quota,
                     accountLabel = account?.label,
-                    isReadOnly = account != null && !repository.hasApiKey(account.id),
+                    isReadOnly = account != null && !repository.hasFullControl(account.id),
                 )
             }
         }
@@ -183,7 +183,7 @@ data class DetailState(
     val quota: RateLimitInfo? = null,
     /** The name we gave this car in Alara (account label); shown as the big title. */
     val accountLabel: String? = null,
-    /** True when this car came from a read-only cloud share (no local API key). */
+    /** True when this car came from a read-only cloud share (no local API key, not a demo car). */
     val isReadOnly: Boolean = false,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,

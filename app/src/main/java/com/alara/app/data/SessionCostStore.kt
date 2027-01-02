@@ -60,6 +60,14 @@ object SessionCostStore {
         return current
     }
 
+    /** Drops every saved cost entry for [vin] (used when removing demo data). */
+    fun removeForVin(context: Context, vin: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(vin)
+            .apply()
+    }
+
     /**
      * Looks up a saved cost entry by exact [sessionKey] first, then falls back to any entry
      * with the same fuel/ev suffix whose timestamp falls near the session window (recovers
