@@ -161,7 +161,7 @@ object DemoModeManager {
             vin = vin,
             name = "Nimble Citigo iV",
             licensePlate = "1AB 2345",
-            renderUrl = null,
+            renderUrl = "android.resource://${com.alara.app.BuildConfig.APPLICATION_ID}/drawable/demo_car_citigo",
             status = StatusSection(
                 overall = mapOf("overall" to "OK"),
                 detail = emptyMap(),
@@ -185,7 +185,7 @@ object DemoModeManager {
                 state = "PARKED",
                 latitude = 50.4211,
                 longitude = 14.9013,
-                formattedAddress = "Mladá Boleslav, Czechia",
+                formattedAddress = "Praha, Czechia",
             ),
             airConditioning = AcSection(
                 state = "OFF",
@@ -238,7 +238,7 @@ object DemoModeManager {
                 rangeKm = 230.0 - i * 4.0,
                 latitude = 50.4211,
                 longitude = 14.9013,
-                address = "Mladá Boleslav, Czechia",
+                address = "Praha, Czechia",
             )
         }
         return DemoCar(
@@ -281,7 +281,7 @@ object DemoModeManager {
             vin = vin,
             name = "Silent Octavia iV",
             licensePlate = "2PC 4821",
-            renderUrl = null,
+            renderUrl = "android.resource://${com.alara.app.BuildConfig.APPLICATION_ID}/drawable/demo_car_octavia_iv",
             status = StatusSection(
                 overall = mapOf("overall" to "OK"),
                 detail = emptyMap(),
@@ -413,7 +413,7 @@ object DemoModeManager {
             vin = vin,
             name = "Growling Octavia",
             licensePlate = "3BR 9077",
-            renderUrl = null,
+            renderUrl = "android.resource://${com.alara.app.BuildConfig.APPLICATION_ID}/drawable/demo_car_octavia",
             status = StatusSection(
                 overall = mapOf("overall" to "OK"),
                 detail = emptyMap(),
