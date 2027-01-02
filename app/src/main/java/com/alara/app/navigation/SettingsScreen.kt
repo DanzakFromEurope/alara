@@ -50,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import com.alara.app.AlaraApplication
 import com.alara.app.data.DemoModeManager
 import com.alara.app.data.UpdateChecker
