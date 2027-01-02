@@ -113,6 +113,25 @@ class VehicleRepository(
         settingsStore.setLastVehicleVin(vin)
     }
 
+    /**
+     * Auto-selects the first available VIN when the stored last-vehicle VIN is null/blank
+     * or no longer belongs to any account (e.g. right after a cloud sync import on a fresh
+     * install), so the Car tab loads immediately instead of spinning. VINs in [excludedVins]
+     * (e.g. offline demo cars while demo mode is off) are skipped. Returns the VIN that is
+     * selected after this call, or null when there are no accounts at all.
+     */
+    suspend fun ensureLastVehicleVin(excludedVins: Set<String> = emptySet()): String? =
+        withContext(dispatchers.io) {
+            val allVins = accounts.first().flatMap { it.vehicleVins }
+            val current = settingsStore.lastVehicleVin.first()
+            if (!current.isNullOrBlank() && current in allVins) return@withContext current
+            val fallback = allVins.firstOrNull { it !in excludedVins } ?: allVins.firstOrNull()
+            if (fallback != null && fallback != current) {
+                settingsStore.setLastVehicleVin(fallback)
+            }
+            fallback
+        }
+
     /** VIN the home screen widget is paged to; independent of the app's selected car. */
     val widgetVehicleVin: Flow<String?> = settingsStore.widgetVehicleVin
 

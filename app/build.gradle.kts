@@ -39,8 +39,8 @@ android {
         applicationId = "cc.cybercake.alara"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 13
-        versionName = "1.0.3"
+        versionCode = 14
+        versionName = "1.0.4"
         buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"$googleDriveClientId\"")
         buildConfigField("String", "GOOGLE_OAUTH_SCHEME", "\"$googleOAuthScheme\"")
         buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"$oneDriveClientId\"")
@@ -125,6 +125,7 @@ dependencies {
 
     implementation(libs.androidx.work.runtime)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.play.app.update.ktx)
 
     testImplementation(libs.junit)
 }

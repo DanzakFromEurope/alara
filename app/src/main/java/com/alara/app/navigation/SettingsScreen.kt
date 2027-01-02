@@ -51,6 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import com.alara.app.AlaraApplication
+import com.alara.app.data.DemoModeManager
+import com.alara.app.data.UpdateChecker
 import com.alara.app.sync.SmartAlertManager
 import com.alara.app.sync.SmartAlertSettings
 import androidx.compose.material.icons.Icons
@@ -117,6 +119,8 @@ fun SettingsScreen(
     var showHelpScreen by remember { mutableStateOf(false) }
     var showDeveloperCard by remember { mutableStateOf(false) }
     var versionTapCount by remember { mutableStateOf(0) }
+    val context = LocalContext.current
+    val githubUpdate by UpdateChecker.visibleGithubRelease.collectAsState()
     LaunchedEffect(viewModel.snackbar) {
         viewModel.snackbar?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -144,6 +148,66 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(top = 6.dp, bottom = 160.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                val updateRelease = githubUpdate
+                if (updateRelease != null) {
+                    item(key = "update-banner") {
+                        val scheme = MaterialTheme.colorScheme
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(updateRelease.url)),
+                                        )
+                                    }
+                                },
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    AppIcons.OpenInNew,
+                                    contentDescription = null,
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "Alara ${updateRelease.tag} is available",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        "Tap to view the GitHub release",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                                androidx.compose.material3.IconButton(
+                                    onClick = {
+                                        UpdateChecker.dismissGithubRelease(context, updateRelease.tag)
+                                    },
+                                ) {
+                                    Icon(
+                                        AppIcons.Close,
+                                        contentDescription = "Dismiss update banner",
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 item {
                     val scheme = MaterialTheme.colorScheme
                     Card(
@@ -152,7 +216,6 @@ fun SettingsScreen(
                             .clickable(
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                 indication = null,
-                                enabled = isDebug,
                             ) {
                                 versionTapCount += 1
                                 if (versionTapCount >= 7) {
@@ -263,11 +326,51 @@ fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
-                if (isDebug && showDeveloperCard) {
+                if (showDeveloperCard) {
                     item {
+                        val container = remember(context) {
+                            (context.applicationContext as AlaraApplication).container
+                        }
+                        var demoModeActive by remember {
+                            mutableStateOf(DemoModeManager.isActive(context))
+                        }
                         DeveloperCard(
                             apiBaseUrl = viewModel.apiBaseUrl,
                             onApply = viewModel::applyApiBaseUrl,
+                            showEndpointOverride = isDebug,
+                            demoModeActive = demoModeActive,
+                            onLoadDemoGarage = {
+                                scope.launch {
+                                    runCatching {
+                                        DemoModeManager.loadDemoGarage(context, container)
+                                    }.onSuccess {
+                                        demoModeActive = true
+                                        snackbarHostState.showSnackbar(
+                                            "Demo garage loaded — 3 offline cars",
+                                        )
+                                    }.onFailure { e ->
+                                        snackbarHostState.showSnackbar(
+                                            "Could not load demo garage: ${e.message}",
+                                        )
+                                    }
+                                }
+                            },
+                            onExitDemoMode = {
+                                scope.launch {
+                                    runCatching {
+                                        DemoModeManager.exitDemoMode(context, container)
+                                    }.onSuccess {
+                                        demoModeActive = false
+                                        snackbarHostState.showSnackbar(
+                                            "Demo mode off — demo cars removed",
+                                        )
+                                    }.onFailure { e ->
+                                        snackbarHostState.showSnackbar(
+                                            "Could not exit demo mode: ${e.message}",
+                                        )
+                                    }
+                                }
+                            },
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }

@@ -73,6 +73,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import android.content.Context
+import android.content.Intent
+import android.provider.CalendarContract
 import com.alara.core.common.formatEpochMs
 import com.alara.core.data.VehicleRepository
 import com.alara.core.model.DistanceUnit
@@ -114,6 +116,7 @@ fun ServiceScreen(
     var selectedCategory by remember { mutableStateOf<ServiceCategory?>(null) }
     var showAddSheet by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<ServiceEntry?>(null) }
+    var pendingCalendarEntry by remember { mutableStateOf<ServiceEntry?>(null) }
 
     fun setFilter(category: ServiceCategory?) {
         selectedCategory = category
@@ -330,6 +333,66 @@ fun ServiceScreen(
         )
     }
 
+    pendingCalendarEntry?.let { entry ->
+        val years = entry.maxAgeYears ?: 0
+        val targetDate = addYearsTo(entry.dateEpochMs, years)
+        val eventTitle = "Replace ${entry.title} tires — $carLabel"
+        AlertDialog(
+            onDismissRequest = { pendingCalendarEntry = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(24.dp),
+            icon = {
+                Icon(
+                    AppIcons.CalendarMonth,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = { Text("Add replacement reminder?") },
+            text = {
+                Text(
+                    "Add \"$eventTitle\" to your calendar for ${formatEpochMs(targetDate, "d MMM yyyy")}? " +
+                        "Your calendar app will ask you to confirm before anything is saved.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingCalendarEntry = null
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_INSERT)
+                                    .setData(CalendarContract.Events.CONTENT_URI)
+                                    .putExtra(CalendarContract.Events.TITLE, eventTitle)
+                                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, targetDate)
+                                    .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, targetDate + DAY_MS)
+                                    .putExtra(CalendarContract.Events.ALL_DAY, true)
+                                    .putExtra(
+                                        CalendarContract.Events.DESCRIPTION,
+                                        "Tire replacement reminder from Alara: ${entry.title} " +
+                                            "($years-year age threshold" +
+                                            (entry.maxDistanceKm?.let { ", ${it / 1000}k km distance threshold" } ?: "") +
+                                            ").",
+                                    ),
+                            )
+                        }
+                    },
+                ) {
+                    Text("Add to calendar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCalendarEntry = null }) {
+                    Text("Not now")
+                }
+            },
+        )
+    }
+
     if (showAddSheet && vin != null) {
         AddServiceEntrySheet(
             vin = vin,
@@ -340,6 +403,9 @@ fun ServiceScreen(
                 val updated = listOf(entry) + allEntries
                 allEntries = updated
                 scope.launch { ServiceLogStore.saveAll(context, updated) }
+                if (entry.category == ServiceCategory.TIRES && entry.maxAgeYears != null) {
+                    pendingCalendarEntry = entry
+                }
             },
         )
     }
@@ -455,6 +521,8 @@ private fun AddServiceEntrySheet(
     var cost by remember { mutableStateOf("") }
     var dueDateEpochMs by remember { mutableStateOf<Long?>(null) }
     var dueMileage by remember { mutableStateOf("") }
+    var maxAgeYears by remember { mutableStateOf("") }
+    var maxDistanceKm by remember { mutableStateOf("") }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -529,6 +597,75 @@ private fun AddServiceEntrySheet(
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                if (category == ServiceCategory.TIRES) {
+                    Hairline()
+
+                    Text(
+                        "Tire replacement reminder (optional)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        AppOutlinedTextField(
+                            value = maxAgeYears,
+                            onValueChange = { s -> maxAgeYears = s.filter { it.isDigit() }.take(2) },
+                            label = { Text("Replace after (years)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        AppOutlinedTextField(
+                            value = maxDistanceKm,
+                            onValueChange = { s -> maxDistanceKm = s.filter { it.isDigit() }.take(6) },
+                            label = { Text("Replace after (km)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    ScrollHintRow(
+                        fadeColor = MaterialTheme.colorScheme.surface,
+                        horizontalPadding = 0.dp,
+                    ) {
+                        listOf(4, 6, 8).forEach { years ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { maxAgeYears = years.toString() },
+                                label = { Text("${years} yr") },
+                            )
+                        }
+                        listOf(30_000, 40_000, 60_000).forEach { km ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { maxDistanceKm = km.toString() },
+                                label = { Text("${km / 1000}k km") },
+                            )
+                        }
+                        if (maxAgeYears.isNotBlank() || maxDistanceKm.isNotBlank()) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    maxAgeYears = ""
+                                    maxDistanceKm = ""
+                                },
+                                label = { Text("Clear") },
+                            )
+                        }
+                    }
+
+                    Text(
+                        "Measured from the entry date (install date) and the odometer above. " +
+                            "A due badge appears as the set approaches either threshold.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
 
                 Hairline()
 
@@ -630,6 +767,8 @@ private fun AddServiceEntrySheet(
                                 dueMileageKm = dueMileage.toLongOrNull(),
                                 cost = cost.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0.0 },
                                 resolved = category != ServiceCategory.PROBLEM,
+                                maxAgeYears = maxAgeYears.toIntOrNull()?.takeIf { it > 0 },
+                                maxDistanceKm = maxDistanceKm.toIntOrNull()?.takeIf { it > 0 },
                             ),
                         )
                     },
@@ -663,16 +802,23 @@ private fun computeReminderInfo(
     currentMileageKm: Long?,
     now: Long,
 ): ReminderInfo? {
-    if (entry.dueDateEpochMs == null && entry.dueMileageKm == null) return null
+    // Tire sets can carry custom replacement thresholds: an explicit due date/odometer wins,
+    // otherwise the threshold is derived from the install date / install odometer.
+    val effectiveDueDate = entry.dueDateEpochMs
+        ?: entry.maxAgeYears?.let { addYearsTo(entry.dateEpochMs, it) }
+    val effectiveDueMileage = entry.dueMileageKm
+        ?: entry.maxDistanceKm?.let { max -> entry.mileageKm?.let { installed -> installed + max } }
 
-    val daysLeft = entry.dueDateEpochMs?.let { (it - now) / DAY_MS }
-    val kmLeft = if (entry.dueMileageKm != null && currentMileageKm != null) {
-        entry.dueMileageKm - currentMileageKm
+    if (effectiveDueDate == null && effectiveDueMileage == null) return null
+
+    val daysLeft = effectiveDueDate?.let { (it - now) / DAY_MS }
+    val kmLeft = if (effectiveDueMileage != null && currentMileageKm != null) {
+        effectiveDueMileage - currentMileageKm
     } else {
         null
     }
 
-    val dateProgress = entry.dueDateEpochMs?.let { due ->
+    val dateProgress = effectiveDueDate?.let { due ->
         val total = due - entry.dateEpochMs
         if (total > 0L) {
             ((now - entry.dateEpochMs).toFloat() / total.toFloat()).coerceIn(0f, 1f)
@@ -681,8 +827,8 @@ private fun computeReminderInfo(
         }
     }
 
-    val mileageProgress = if (entry.dueMileageKm != null && currentMileageKm != null && entry.mileageKm != null) {
-        val total = entry.dueMileageKm - entry.mileageKm
+    val mileageProgress = if (effectiveDueMileage != null && currentMileageKm != null && entry.mileageKm != null) {
+        val total = effectiveDueMileage - entry.mileageKm
         if (total > 0L) {
             ((currentMileageKm - entry.mileageKm).toFloat() / total.toFloat()).coerceIn(0f, 1f)
         } else {
@@ -711,6 +857,13 @@ private fun computeReminderInfo(
 private fun addMonthsToNow(months: Int): Long {
     val cal = Calendar.getInstance()
     cal.add(Calendar.MONTH, months)
+    return cal.timeInMillis
+}
+
+private fun addYearsTo(epochMs: Long, years: Int): Long {
+    val cal = Calendar.getInstance()
+    cal.timeInMillis = epochMs
+    cal.add(Calendar.YEAR, years)
     return cal.timeInMillis
 }
 

@@ -28,6 +28,10 @@ data class ServiceEntry(
     val dueMileageKm: Long? = null,
     val cost: Double? = null,
     val resolved: Boolean = true,
+    /** Tire sets only: replace after this many years from [dateEpochMs] (install date). */
+    val maxAgeYears: Int? = null,
+    /** Tire sets only: replace after this many km driven since [mileageKm] (install odometer). */
+    val maxDistanceKm: Int? = null,
 )
 
 /** Local JSON persistence for per-vehicle maintenance, technical inspections, repairs, and problems. */
@@ -60,6 +64,8 @@ object ServiceLogStore {
                             dueMileageKm = if (obj.has("dueMileageKm")) obj.optLong("dueMileageKm") else null,
                             cost = if (obj.has("cost")) obj.optDouble("cost") else null,
                             resolved = obj.optBoolean("resolved", true),
+                            maxAgeYears = if (obj.has("maxAgeYears")) obj.optInt("maxAgeYears") else null,
+                            maxDistanceKm = if (obj.has("maxDistanceKm")) obj.optInt("maxDistanceKm") else null,
                         ),
                     )
                 }
@@ -83,6 +89,8 @@ object ServiceLogStore {
                     e.dueMileageKm?.let { put("dueMileageKm", it) }
                     e.cost?.let { put("cost", it) }
                     put("resolved", e.resolved)
+                    e.maxAgeYears?.let { put("maxAgeYears", it) }
+                    e.maxDistanceKm?.let { put("maxDistanceKm", it) }
                 },
             )
         }

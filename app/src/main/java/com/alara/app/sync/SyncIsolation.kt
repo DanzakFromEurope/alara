@@ -10,12 +10,14 @@ internal object SyncIsolation {
      * `alara-sync.json` backup:
      * - Every VIN coming from a separate [LinkedSyncSource] (both view-only and full-control)
      * - Any `(Cloud)` / `cloud_*` view-only VIN that did not originate from the primary remote file
+     * - Any offline demo-mode VIN (`TMBDEMO*`) so demo cars never leak into real backups
      */
     fun excludedFromPrimaryPush(
         linkedVins: Set<String>,
         cloudOnlyVins: Set<String>,
         primaryRemoteVins: Set<String>,
-    ): Set<String> = linkedVins + (cloudOnlyVins - primaryRemoteVins)
+        demoVins: Set<String> = emptySet(),
+    ): Set<String> = linkedVins + (cloudOnlyVins - primaryRemoteVins) + demoVins
 
     /**
      * Owner-enforced read-only rule for linked share files:

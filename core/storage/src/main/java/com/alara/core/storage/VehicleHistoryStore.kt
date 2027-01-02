@@ -131,6 +131,19 @@ class VehicleHistoryStore(
             }
         }
 
+    /** Drops all recorded snapshots for [vin] (e.g. when a car is removed). */
+    suspend fun removeVin(vin: String) =
+        withContext(dispatchers.io) {
+            ensureLoaded()
+            synchronized(this@VehicleHistoryStore) {
+                val all = _history.value.toMutableMap()
+                if (all.remove(vin) != null) {
+                    _history.value = all
+                    writeAtomically(gson.toJson(HistoryJson(all)))
+                }
+            }
+        }
+
     private fun ensureLoaded() {
         if (loaded) return
         synchronized(this) {

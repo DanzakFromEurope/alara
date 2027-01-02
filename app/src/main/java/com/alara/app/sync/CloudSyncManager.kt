@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import com.alara.app.data.ElectricityTariffConfig
 import com.alara.app.data.ElectricityTariffStore
+import com.alara.app.data.DemoModeManager
 import com.alara.app.data.EvImpactPrefs
 import com.alara.app.data.EvImpactSettings
 import com.alara.app.data.SessionCostEntry
@@ -342,20 +343,22 @@ class CloudSyncManager(
             }
 
             // Strictly isolated merge: ONLY vehicle state, history, specs, costs, labels, and keys for VINs in this file.
+            // Offline demo-mode VINs (TMBDEMO*) are always dropped so demo cars never mix
+            // with real shared garages.
             val vinsInFile = (
                 remote.cachedVehicles.orEmpty().keys +
                     remote.history.orEmpty().keys +
                     remote.specs.orEmpty().keys
-                ).toList()
+                ).filterNot { DemoModeManager.isDemoVin(it) }
 
             repository.mergeCloudData(
-                cachedVehicles = remote.cachedVehicles.orEmpty(),
-                history = remote.history.orEmpty(),
-                specs = remote.specs.orEmpty(),
-                labelsByVin = remote.labelsByVin.orEmpty(),
-                decryptedApiKeysByVin = decryptedKeys,
+                cachedVehicles = remote.cachedVehicles.orEmpty().filterKeys { it in vinsInFile },
+                history = remote.history.orEmpty().filterKeys { it in vinsInFile },
+                specs = remote.specs.orEmpty().filterKeys { it in vinsInFile },
+                labelsByVin = remote.labelsByVin.orEmpty().filterKeys { it in vinsInFile },
+                decryptedApiKeysByVin = decryptedKeys.filterKeys { it in vinsInFile },
             )
-            remote.sessionCosts.orEmpty().forEach { (vin, entries) ->
+            remote.sessionCosts.orEmpty().filterKeys { it in vinsInFile }.forEach { (vin, entries) ->
                 val local = SessionCostStore.loadForVin(context, vin)
                 entries.forEach { (sessionKey, entry) ->
                     if (sessionKey !in local) {
@@ -363,6 +366,9 @@ class CloudSyncManager(
                     }
                 }
             }
+
+            // First sync on a fresh install: pick the first car so the Car tab loads immediately.
+            autoSelectFirstCarIfNeeded()
 
             val ownerReadOnly = remote.shareReadOnly == true || !remoteHasKeys
             val localKeysForVins = repository.exportApiKeysByVin().filterKeys { it in vinsInFile }
@@ -418,7 +424,9 @@ class CloudSyncManager(
         val map = LinkedHashMap<String, String>()
         accounts.forEach { acc ->
             val isCloudOnly = acc.id.startsWith("cloud_") || acc.label.endsWith(" (Cloud)")
-            if (!isCloudOnly && repository.hasApiKey(acc.id)) {
+            val isDemo = DemoModeManager.isDemoAccountId(acc.id) ||
+                acc.vehicleVins.any { DemoModeManager.isDemoVin(it) }
+            if (!isCloudOnly && !isDemo && repository.hasApiKey(acc.id)) {
                 acc.vehicleVins.forEach { vin ->
                     if (vin !in linkedVins) {
                         map[vin] = acc.label.ifBlank { cached[vin]?.state?.name ?: vin }
@@ -467,7 +475,11 @@ class CloudSyncManager(
             ?: return@withContext updateOutgoingError(share, "Connect Google Drive, OneDrive, or WebDAV first")
 
         try {
-            val selectedVins = share.vins.toSet()
+            // Offline demo cars are never shareable.
+            val selectedVins = share.vins.filterNot { DemoModeManager.isDemoVin(it) }.toSet()
+            if (selectedVins.isEmpty()) {
+                return@withContext SyncResult(false, "Offline demo cars cannot be shared")
+            }
             val cached = repository.allCachedVehicles().filterKeys { it in selectedVins }
             val history = repository.allHistorySnapshot().filterKeys { it in selectedVins }
             val specs = repository.allSpecs().filterKeys { it in selectedVins }
@@ -575,6 +587,23 @@ class CloudSyncManager(
     private fun updateOutgoingError(share: OutgoingShare, message: String): SyncResult {
         _outgoingShares.value = OutgoingShareStore.upsert(context, share.copy(lastError = message))
         return SyncResult(false, message)
+    }
+
+    /**
+     * After a pull/merge, auto-selects the first available car when the stored last-vehicle
+     * VIN is null/blank or no longer belongs to any account, so the Car tab loads immediately.
+     * Demo VINs are skipped while demo mode is off so a leftover demo car never becomes the
+     * selection.
+     */
+    private suspend fun autoSelectFirstCarIfNeeded() {
+        val excluded = if (DemoModeManager.isActive(context)) {
+            emptySet()
+        } else {
+            repository.accounts.first().flatMap { it.vehicleVins }
+                .filter { DemoModeManager.isDemoVin(it) }
+                .toSet()
+        }
+        runCatching { repository.ensureLastVehicleVin(excluded) }
     }
 
     private fun activeBackend(): SyncBackend? {
@@ -784,6 +813,10 @@ class CloudSyncManager(
                     }
                 }
 
+                // First sync on a fresh install: pick the first car so the Car tab loads
+                // immediately instead of spinning.
+                autoSelectFirstCarIfNeeded()
+
                 // 4. Build merged payload to write back, strictly excluding foreign LinkedSyncSource
                 //    cars so someone else's shared cars never leak into your primary backup.
                 val localAccounts = repository.accounts.first()
@@ -793,10 +826,16 @@ class CloudSyncManager(
                     .flatMap { it.vehicleVins }
                     .toSet()
                 val primaryRemoteVins = remote?.cachedVehicles?.keys.orEmpty()
+                // Offline demo-mode cars (TMBDEMO*) never leak into the primary cloud backup.
+                val demoVins = localAccounts
+                    .flatMap { it.vehicleVins }
+                    .filter { DemoModeManager.isDemoVin(it) }
+                    .toSet()
                 val excludedVins = SyncIsolation.excludedFromPrimaryPush(
                     linkedVins = linkedVins,
                     cloudOnlyVins = cloudOnlyVins,
                     primaryRemoteVins = primaryRemoteVins,
+                    demoVins = demoVins,
                 )
 
                 val localCached = repository.allCachedVehicles().filterKeys { it !in excludedVins }
@@ -826,6 +865,7 @@ class CloudSyncManager(
                     allChargeLimits[vin] = VirtualChargeLimitStore.load(context, vin)
                 }
                 val allServiceLogs = ServiceLogStore.loadAll(context)
+                    .filterNot { DemoModeManager.isDemoVin(it.vin) }
                 val allSavedPlaces = SavedPlacesStore.load(context)
                 val allEvImpact = EvImpactPrefs.load(context)
                 val localTariff = ElectricityTariffStore.load(context)

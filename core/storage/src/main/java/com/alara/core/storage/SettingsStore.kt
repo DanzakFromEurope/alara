@@ -60,6 +60,11 @@ class SettingsStore(
         context.dataStore.edit { prefs -> prefs[LAST_VEHICLE_VIN_KEY] = vin }
     }
 
+    /** Forgets the last-vehicle VIN (e.g. when that car was removed). */
+    suspend fun clearLastVehicleVin() = withContext(dispatchers.io) {
+        context.dataStore.edit { prefs -> prefs.remove(LAST_VEHICLE_VIN_KEY) }
+    }
+
     /** VIN paged to on the home screen widget; null until the chevrons are used. */
     val widgetVehicleVin: Flow<String?> = prefsFlow
         .map { prefs -> prefs[WIDGET_VEHICLE_VIN_KEY]?.takeIf { it.isNotBlank() } }
@@ -67,6 +72,11 @@ class SettingsStore(
 
     suspend fun setWidgetVehicleVin(vin: String) = withContext(dispatchers.io) {
         context.dataStore.edit { prefs -> prefs[WIDGET_VEHICLE_VIN_KEY] = vin }
+    }
+
+    /** Forgets the widget VIN (e.g. when that car was removed). */
+    suspend fun clearWidgetVehicleVin() = withContext(dispatchers.io) {
+        context.dataStore.edit { prefs -> prefs.remove(WIDGET_VEHICLE_VIN_KEY) }
     }
 
     /** Light/dark/system appearance choice; unknown or missing values fall back to System. */

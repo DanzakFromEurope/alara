@@ -22,17 +22,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.alara.core.ui.components.AppOutlinedTextField
 import com.alara.core.ui.components.Hairline
 import com.alara.core.ui.theme.AppIcons
 
-/** Debug-only collapsible card to override the API base URL (e.g. the local mock server). */
+/**
+ * Collapsible developer card. The API endpoint override is strictly for debug builds
+ * ([showEndpointOverride]); the offline demo garage section is available in both debug and
+ * release builds once the developer card has been unlocked.
+ */
 @Composable
 fun DeveloperCard(
     apiBaseUrl: String,
     onApply: (String) -> Unit,
     modifier: Modifier = Modifier,
+    showEndpointOverride: Boolean = true,
+    demoModeActive: Boolean = false,
+    onLoadDemoGarage: (() -> Unit)? = null,
+    onExitDemoMode: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var text by remember(apiBaseUrl) { mutableStateOf(apiBaseUrl) }
@@ -58,7 +67,11 @@ fun DeveloperCard(
                 Column(Modifier.weight(1f)) {
                     Text("Developer", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "API endpoint override (debug only)",
+                        if (showEndpointOverride) {
+                            "API endpoint override & offline demo mode"
+                        } else {
+                            "Offline demo mode"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -72,27 +85,56 @@ fun DeveloperCard(
 
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Hairline()
-                    AppOutlinedTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        label = { Text("API base URL") },
-                        singleLine = true,
-                        supportingText = {
-                            Text("Mock server from the emulator: http://10.0.2.2:8080/ — empty/default resets to the real API")
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onApply(text) }) { Text("Apply") }
-                        OutlinedButton(
-                            onClick = {
-                                val defaultUrl = com.alara.core.storage.SettingsStore.DEFAULT_API_BASE_URL
-                                text = defaultUrl
-                                onApply(defaultUrl)
+                    if (showEndpointOverride) {
+                        Hairline()
+                        AppOutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            label = { Text("API base URL") },
+                            singleLine = true,
+                            supportingText = {
+                                Text("Mock server from the emulator: http://10.0.2.2:8080/ — empty/default resets to the real API")
                             },
-                        ) {
-                            Text("Reset to real API")
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onApply(text) }) { Text("Apply") }
+                            OutlinedButton(
+                                onClick = {
+                                    val defaultUrl = com.alara.core.storage.SettingsStore.DEFAULT_API_BASE_URL
+                                    text = defaultUrl
+                                    onApply(defaultUrl)
+                                },
+                            ) {
+                                Text("Reset to real API")
+                            }
+                        }
+                    }
+
+                    if (onLoadDemoGarage != null || onExitDemoMode != null) {
+                        Hairline()
+                        Text(
+                            "Demo mode",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Loads 3 offline mock cars with sample history, specs, and service " +
+                                "entries. Zero network calls, zero API keys — demo cars are " +
+                                "excluded from Cloud Sync and sharing.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (demoModeActive) {
+                                OutlinedButton(onClick = { onExitDemoMode?.invoke() }) {
+                                    Text("Exit demo mode")
+                                }
+                            } else {
+                                Button(onClick = { onLoadDemoGarage?.invoke() }) {
+                                    Text("Load demo garage")
+                                }
+                            }
                         }
                     }
                 }
